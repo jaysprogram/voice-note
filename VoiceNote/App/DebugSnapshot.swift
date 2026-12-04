@@ -60,3 +60,47 @@ enum DebugSnapshot {
     }
 }
 #endif
+
+#if DEBUG
+/// Debug-only: `VoiceNote --transcribe <meeting folder>` runs the real transcription and merge
+/// on a recorded meeting, prints the result with timings, and quits.
+enum DebugTranscribe {
+    static func startIfRequested() {
+        let args = CommandLine.arguments
+        guard let flag = args.firstIndex(of: "--transcribe"), args.indices.contains(flag + 1) else { return }
+        let folder = URL(fileURLWithPath: args[flag + 1], isDirectory: true)
+
+        Task { @MainActor in
+            let transcriber = Transcriber()
+            let clock = ContinuousClock()
+            do {
+                let loadTime = try await clock.measure {
+                    try await transcriber.load(.selected) { print($0) }
+                }
+                print("Model ready in \(loadTime)")
+
+                var tracks: [String: [TranscriptSegment]] = [:]
+                for name in [AudioRecorder.micFile, AudioRecorder.systemFile] {
+                    let url = folder.appendingPathComponent(name)
+                    guard FileManager.default.fileExists(atPath: url.path) else { continue }
+                    var segments: [TranscriptSegment] = []
+                    let time = try await clock.measure { segments = try await transcriber.transcribe(url) }
+                    tracks[name] = segments
+                    print("\n== \(name): \(segments.count) segments in \(time)")
+                    segments.forEach { print(String(format: "[%6.2f–%6.2f] %@", $0.start, $0.end, $0.text)) }
+                }
+
+                let me = UUID(), others = UUID()
+                let mic = tracks[AudioRecorder.micFile] ?? [], system = tracks[AudioRecorder.systemFile] ?? []
+                let merged = TranscriptMerger.merge(mic: mic, system: system, me: me, others: others)
+                print("\n== Merged (\(mic.filter { TranscriptMerger.isBleed($0, system: system) }.count) mic segments dropped as bleed)")
+                merged.forEach { print(String(format: "[%6.2f] %@: %@", $0.start, $0.speakerID == me ? "Me" : "Others", $0.text)) }
+            } catch {
+                print("FAILED: \(error)")
+            }
+            await transcriber.unload()
+            exit(0)
+        }
+    }
+}
+#endif

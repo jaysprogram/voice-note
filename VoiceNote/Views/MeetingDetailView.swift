@@ -6,6 +6,7 @@ struct MeetingDetailView: View {
     @Binding var showTranscript: Bool
 
     @Environment(MeetingStore.self) private var store
+    @Environment(MeetingPipeline.self) private var pipeline
     @State private var editingSummary = false
 
     var body: some View {
@@ -21,11 +22,10 @@ struct MeetingDetailView: View {
                             .font(.system(size: 12.5))
                             .foregroundStyle(Theme.textTertiary)
                     case .processing(let stage):
-                        ProcessingCard(stage: stage)
+                        ProcessingCard(stage: stage, detail: pipeline.detail[meetingID])
                         notesSection
                     case .failed(let message):
-                        Label(message, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(Theme.recording)
+                        FailedCard(message: message) { pipeline.process(meetingID) }
                         notesSection
                     case .ready:
                         summarySection
@@ -51,6 +51,8 @@ struct MeetingDetailView: View {
                         Button("Show Audio in Finder") {
                             NSWorkspace.shared.activateFileViewerSelecting([store.folder(for: meetingID)])
                         }
+                        Button("Transcribe Again") { pipeline.process(meetingID) }
+                            .disabled(meeting.status == .recording || meeting.status.isProcessing)
                         Divider()
                         Button("Delete Recording", role: .destructive) { store.delete(meetingID) }
                             .disabled(meeting.status == .recording)
@@ -191,6 +193,7 @@ struct NotesEditor: View {
 
 private struct ProcessingCard: View {
     let stage: ProcessingStage
+    let detail: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -210,11 +213,46 @@ private struct ProcessingCard: View {
                     Text(step.title)
                         .font(.system(size: 14, weight: step == stage ? .medium : .regular))
                         .foregroundStyle(step <= stage ? Theme.textPrimary : Theme.textTertiary)
+
+                    if step == stage, let detail {
+                        Text(detail)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.textTertiary)
+                            .monospacedDigit()
+                    }
                 }
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .composerCard(cornerRadius: 18, shadow: false)
+    }
+}
+
+private struct FailedCard: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(message)
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 12)
+            Button(action: retry) {
+                Text("Process again")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .background(Theme.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(18)
         .composerCard(cornerRadius: 18, shadow: false)
     }
 }

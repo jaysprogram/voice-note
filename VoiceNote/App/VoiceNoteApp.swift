@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct VoiceNoteApp: App {
     @State private var store: MeetingStore
+    @State private var pipeline: MeetingPipeline
     @State private var recorder: RecordingController
 
     init() {
@@ -11,10 +12,13 @@ struct VoiceNoteApp: App {
         let demo = arguments.contains("--demo") || arguments.contains("--snapshot")
         let store = demo ? MeetingStore(meetings: MockData.meetings) : MeetingStore(library: .standard)
         _store = State(initialValue: store)
-        let recorder = RecordingController(store: store, simulateAudio: demo)
+        let pipeline = MeetingPipeline(store: store, simulate: demo)
+        _pipeline = State(initialValue: pipeline)
+        let recorder = RecordingController(store: store, pipeline: pipeline, simulateAudio: demo)
         _recorder = State(initialValue: recorder)
         #if DEBUG
         DebugSnapshot.startIfRequested(store: store, recorder: recorder)
+        DebugTranscribe.startIfRequested()
         #endif
     }
 
@@ -22,6 +26,7 @@ struct VoiceNoteApp: App {
         WindowGroup("VoiceNote") {
             RootView()
                 .environment(store)
+                .environment(pipeline)
                 .environment(recorder)
                 .frame(minWidth: 980, minHeight: 640)
                 .tint(Theme.accent)

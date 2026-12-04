@@ -33,10 +33,10 @@ final class RecordingController {
     /// How long to wait for any non-zero system audio before suspecting a missing permission.
     private static let silentSystemAudioGrace: TimeInterval = 20
 
-    init(store: MeetingStore, simulateAudio: Bool = false) {
+    init(store: MeetingStore, pipeline: MeetingPipeline, simulateAudio: Bool = false) {
         self.store = store
+        self.pipeline = pipeline
         self.simulateAudio = simulateAudio
-        self.pipeline = MeetingPipeline(store: store)
     }
 
     var isActive: Bool { state == .recording || state == .paused }
