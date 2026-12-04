@@ -1,0 +1,238 @@
+import SwiftUI
+
+/// Center pane: a single reading column (like a chat thread) with the summary and your notes.
+struct MeetingDetailView: View {
+    let meetingID: Meeting.ID
+    @Binding var showTranscript: Bool
+
+    @Environment(MeetingStore.self) private var store
+    @State private var editingSummary = false
+
+    var body: some View {
+        if let meeting = store.meeting(meetingID) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    header(meeting)
+
+                    switch meeting.status {
+                    case .recording:
+                        NotesEditor(text: store.binding(meetingID, \.notes, default: ""), prominent: true)
+                        Text("Your notes become the outline of the summary. Jot down what matters and VoiceNote fills in the rest from the transcript.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.textTertiary)
+                    case .processing(let stage):
+                        ProcessingCard(stage: stage)
+                        notesSection
+                    case .failed(let message):
+                        Label(message, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(Theme.recording)
+                        notesSection
+                    case .ready:
+                        summarySection
+                        notesSection
+                    }
+                }
+                .frame(maxWidth: 720, alignment: .leading)
+                .padding(.horizontal, 40)
+                .padding(.top, 28)
+                .padding(.bottom, 40)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollContentBackground(.hidden)
+            .inspector(isPresented: $showTranscript) {
+                TranscriptView(meetingID: meetingID)
+                    .inspectorColumnWidth(min: 300, ideal: 380, max: 540)
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Menu {
+                        Button("Copy Summary") { copy(meeting.summary) }
+                        Button("Copy Transcript") { copy(transcriptText(meeting)) }
+                        Button("Show Audio in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([store.folder(for: meetingID)])
+                        }
+                        Divider()
+                        Button("Delete Recording", role: .destructive) { store.delete(meetingID) }
+                            .disabled(meeting.status == .recording)
+                    } label: {
+                        Label("More", systemImage: "ellipsis.circle")
+                    }
+
+                    Button { showTranscript.toggle() } label: {
+                        Label("Transcript", systemImage: "sidebar.right")
+                    }
+                    .help("Show or hide the transcript")
+                }
+            }
+        }
+    }
+
+    private func header(_ meeting: Meeting) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Untitled", text: store.binding(meetingID, \.title, default: ""), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(Theme.serif(30))
+                .foregroundStyle(Theme.textPrimary)
+
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(MeetingTemplate.allCases) { option in
+                        Button { store.update(meetingID) { $0.template = option } } label: {
+                            Label(option.title, systemImage: option.icon)
+                        }
+                    }
+                } label: {
+                    Label(meeting.template.title, systemImage: meeting.template.icon)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .overlay(Capsule().strokeBorder(Theme.border))
+                .fixedSize()
+
+                Group {
+                    Text(meeting.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
+                    Text("·")
+                    Text(meeting.duration.durationString)
+                    if meeting.speakers.count > 1 {
+                        Text("·")
+                        Text("\(meeting.speakers.count) speakers")
+                    }
+                }
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.textTertiary)
+            }
+        }
+    }
+
+    private var summarySection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 4) {
+                Label("Summary", systemImage: "sparkles")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                Spacer()
+                IconButton(systemName: editingSummary ? "checkmark" : "pencil", help: editingSummary ? "Done" : "Edit summary") {
+                    editingSummary.toggle()
+                }
+                IconButton(systemName: "doc.on.doc", help: "Copy summary") {
+                    copy(store.meeting(meetingID)?.summary ?? "")
+                }
+                IconButton(systemName: "arrow.clockwise", help: "Regenerate (coming in milestone 5)") {}
+                    .disabled(true)
+            }
+
+            if editingSummary {
+                TextEditor(text: store.binding(meetingID, \.summary, default: ""))
+                    .font(.system(size: 14, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .padding(12)
+                    .frame(minHeight: 320)
+                    .composerCard(cornerRadius: 16, shadow: false)
+            } else {
+                MarkdownView(text: store.binding(meetingID, \.summary, default: ""))
+            }
+        }
+    }
+
+    private var notesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("My notes", systemImage: "square.and.pencil")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+            NotesEditor(text: store.binding(meetingID, \.notes, default: ""), prominent: false)
+        }
+    }
+
+    private func copy(_ string: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
+    }
+
+    private func transcriptText(_ meeting: Meeting) -> String {
+        meeting.utterances.map { utterance in
+            let name = meeting.speaker(utterance.speakerID)?.name ?? "Unknown"
+            return "[\(utterance.start.clockString)] \(name): \(utterance.text)"
+        }
+        .joined(separator: "\n")
+    }
+}
+
+/// Notes box styled like the chat composer on claude.ai / chatgpt.com.
+struct NotesEditor: View {
+    @Binding var text: String
+    var prominent: Bool
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: $text)
+                .font(.system(size: 15))
+                .lineSpacing(3)
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 14)
+
+            if text.isEmpty {
+                Text(prominent ? "Jot down notes while you listen…" : "Add notes…")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Theme.textTertiary)
+                    .padding(.leading, 17)
+                    .padding(.top, 14)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(minHeight: prominent ? 340 : 120)
+        .composerCard(cornerRadius: 22, shadow: prominent)
+    }
+}
+
+private struct ProcessingCard: View {
+    let stage: ProcessingStage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(ProcessingStage.allCases, id: \.self) { step in
+                HStack(spacing: 12) {
+                    Group {
+                        if step < stage {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                        } else if step == stage {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "circle").foregroundStyle(Theme.textTertiary)
+                        }
+                    }
+                    .frame(width: 18)
+
+                    Text(step.title)
+                        .font(.system(size: 14, weight: step == stage ? .medium : .regular))
+                        .foregroundStyle(step <= stage ? Theme.textPrimary : Theme.textTertiary)
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .composerCard(cornerRadius: 18, shadow: false)
+    }
+}
+
+struct IconButton: View {
+    let systemName: String
+    var help: String = ""
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 28, height: 28)
+                .hoverBackground(cornerRadius: 7)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
