@@ -3,6 +3,8 @@ import AVFoundation
 /// Records the mic and system audio side by side into a meeting folder as
 /// `mic.caf` and `system.caf`. Keeping them separate means the mic track is always "Me".
 final class AudioRecorder {
+    enum Track { case mic, system }
+
     static let micFile = "mic.caf"
     static let systemFile = "system.caf"
 
@@ -14,11 +16,13 @@ final class AudioRecorder {
     /// Set when system audio couldn't start; recording continues with the mic only.
     private(set) var systemAudioError: Error?
 
-    func start(in folder: URL) async throws {
+    /// - Parameter onSamples: Receives each track's 16 kHz audio as it's recorded, on a capture thread.
+    func start(in folder: URL, onSamples: ((Track, [Float]) -> Void)? = nil) async throws {
         try await requestMicrophoneAccess()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let micWriter = try TrackWriter(url: folder.appendingPathComponent(Self.micFile))
+        micWriter.onSamples = onSamples.map { handler in { handler(.mic, $0) } }
         let micCapture = MicCapture()
         try micCapture.start(into: micWriter)
         self.micWriter = micWriter
@@ -27,6 +31,7 @@ final class AudioRecorder {
         systemAudioError = nil
         do {
             let systemWriter = try TrackWriter(url: folder.appendingPathComponent(Self.systemFile))
+            systemWriter.onSamples = onSamples.map { handler in { handler(.system, $0) } }
             let systemTap = SystemAudioTap()
             do {
                 try systemTap.start(into: systemWriter)

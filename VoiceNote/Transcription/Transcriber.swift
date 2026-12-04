@@ -162,6 +162,21 @@ final class Transcriber {
         Self.segments(from: try await transcribeResults(url))
     }
 
+    /// Transcribes a short live chunk (no word timings, for speed). Times are moved to `start`
+    /// so they line up with the recording.
+    func transcribe(samples: [Float], start: TimeInterval) async throws -> [TranscriptSegment] {
+        guard let whisper else { throw TranscriberError.notLoaded }
+        let options = DecodingOptions(task: .transcribe, skipSpecialTokens: true, chunkingStrategy: nil)
+        let results = try await whisper.transcribe(audioArray: samples, decodeOptions: options)
+        let duration = Float(samples.count) / 16_000
+        for result in results {
+            result.segments = result.segments
+                .compactMap { Self.reliable($0, audioDuration: duration) }
+                .map { Self.shifted($0, by: Float(start)) }
+        }
+        return Self.segments(from: results)
+    }
+
     func unload() async {
         await whisper?.unloadModels()
         whisper = nil

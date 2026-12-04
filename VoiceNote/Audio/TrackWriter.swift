@@ -9,6 +9,9 @@ final class TrackWriter {
     static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
     let url: URL
+    /// Receives each block of converted 16 kHz samples as it's written (for live transcription).
+    /// Set before capture starts; called on the capture thread.
+    var onSamples: (([Float]) -> Void)?
     private let file: AVAudioFile
     private var converter: AVAudioConverter?
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -47,6 +50,9 @@ final class TrackWriter {
             try file.write(from: converted)
         } catch {
             log.error("Write failed for \(self.url.lastPathComponent): \(error.localizedDescription)")
+        }
+        if let onSamples, let samples = converted.floatChannelData?[0] {
+            onSamples(Array(UnsafeBufferPointer(start: samples, count: Int(converted.frameLength))))
         }
         let (level, isNonZero) = Self.level(of: converted)
         state.withLock {

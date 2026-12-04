@@ -6,6 +6,7 @@ import SwiftUI
 struct TranscriptView: View {
     let meetingID: Meeting.ID
     @Environment(MeetingStore.self) private var store
+    @Environment(RecordingController.self) private var recorder
     @State private var player = MeetingPlayer()
 
     var body: some View {
@@ -13,6 +14,9 @@ struct TranscriptView: View {
         let utterances = meeting?.utterances ?? []
         let isLive = meeting?.status == .recording
         let playingID = player.isPlaying ? currentUtteranceID(in: utterances) : nil
+        let isRecordingThis = isLive && recorder.meetingID == meetingID
+        let othersTyping = isRecordingThis && recorder.systemSpeaking
+        let meTyping = isRecordingThis && recorder.micSpeaking
 
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -34,7 +38,7 @@ struct TranscriptView: View {
 
             Rectangle().fill(Theme.border).frame(height: 1)
 
-            if let meeting, !utterances.isEmpty {
+            if let meeting, !utterances.isEmpty || othersTyping || meTyping {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 18) {
@@ -48,13 +52,17 @@ struct TranscriptView: View {
                                 )
                                 .id(utterance.id)
                             }
+                            if othersTyping { TypingRow(isMe: false) }
+                            if meTyping { TypingRow(isMe: true) }
+                            Color.clear.frame(height: 1).id(Self.bottomID)
                         }
                         .padding(18)
                     }
+                    .onChange(of: othersTyping || meTyping) {
+                        if isLive { withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) } }
+                    }
                     .onChange(of: utterances.count) {
-                        if isLive, let last = utterances.last {
-                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
-                        }
+                        if isLive { withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) } }
                     }
                     .onChange(of: playingID) {
                         if let playingID {
@@ -76,6 +84,8 @@ struct TranscriptView: View {
         .onDisappear { player.unload() }
     }
 
+    private static let bottomID = "transcript-bottom"
+
     /// The line being heard: the last one that started at or before the playhead.
     private func currentUtteranceID(in utterances: [Utterance]) -> Utterance.ID? {
         utterances.last { $0.start <= player.currentTime + 0.05 }?.id
@@ -92,6 +102,48 @@ struct TranscriptView: View {
                 .foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// "Someone is talking" bubble while recording, like a chat app's typing indicator.
+private struct TypingRow: View {
+    let isMe: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if isMe {
+                Spacer(minLength: 40)
+            } else {
+                Image(systemName: "waveform")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.speakerColor(0), in: Circle())
+            }
+            TypingDots()
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(isMe ? Theme.bubble : Theme.hover, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            if !isMe { Spacer(minLength: 40) }
+        }
+        .transition(.opacity)
+        .accessibilityLabel(isMe ? "You are talking" : "Someone on the call is talking")
+    }
+}
+
+private struct TypingDots: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.15)) { context in
+            let step = Int(context.date.timeIntervalSinceReferenceDate / 0.35) % 3
+            HStack(spacing: 4) {
+                ForEach(0..<3) { index in
+                    Circle()
+                        .fill(Theme.textSecondary)
+                        .frame(width: 6, height: 6)
+                        .opacity(index == step ? 1 : 0.35)
+                }
+            }
+        }
     }
 }
 

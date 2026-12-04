@@ -255,3 +255,51 @@ private extension Int64 {
     var doubleValue: Double { Double(self) }
 }
 #endif
+
+#if DEBUG
+/// Debug-only: `VoiceNote --live <meeting folder>` plays a recording's tracks into the live
+/// transcriber at real-time speed and prints each line with how long after the speech it appeared.
+enum DebugLive {
+    static func startIfRequested() {
+        let args = CommandLine.arguments
+        guard let flag = args.firstIndex(of: "--live"), args.indices.contains(flag + 1) else { return }
+        let folder = URL(fileURLWithPath: args[flag + 1], isDirectory: true)
+
+        Task { @MainActor in
+            let tracks: [(AudioRecorder.Track, [Float])] = [(.mic, AudioRecorder.micFile), (.system, AudioRecorder.systemFile)].compactMap { track, name in
+                (try? AudioProcessor.loadAudioAsFloatArray(fromPath: folder.appendingPathComponent(name).path)).map { (track, $0) }
+            }
+            let live = LiveTranscriber()
+            let clock = ContinuousClock()
+            var start = clock.now
+            var lags: [Double] = []
+            live.start { line in
+                let now = (clock.now - start).components
+                let elapsed = Double(now.seconds) + Double(now.attoseconds) / 1e18
+                let lag = elapsed - line.segment.end
+                lags.append(lag)
+                print(String(format: "[%5.1fs] lag %4.1fs  %@ [%5.1f–%5.1f] %@", elapsed, lag, line.track == .mic ? "Me    " : "System", line.segment.start, line.segment.end, line.segment.text))
+            }
+            // Give the model a moment to load, as it would while the user starts talking.
+            try? await Task.sleep(for: .seconds(3))
+            start = clock.now
+
+            let block = 1_600 // 100 ms, like the capture callbacks
+            let longest = tracks.map(\.1.count).max() ?? 0
+            for offset in stride(from: 0, to: longest, by: block) {
+                for (track, samples) in tracks where offset < samples.count {
+                    live.append(Array(samples[offset..<min(offset + block, samples.count)]), track: track)
+                }
+                try? await Task.sleep(until: start + .milliseconds(offset / 16), clock: clock)
+            }
+            try? await Task.sleep(for: .seconds(4))
+            await live.stop()
+            let sorted = lags.sorted()
+            if !sorted.isEmpty {
+                print(String(format: "\n%d lines, median lag %.1fs, worst %.1fs", sorted.count, sorted[sorted.count / 2], sorted.last!))
+            }
+            exit(0)
+        }
+    }
+}
+#endif
