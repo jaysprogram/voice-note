@@ -107,6 +107,23 @@ final class MeetingStore {
         }
     }
 
+    /// Marks which speaker is the person recording; their lines move to the right like your own messages.
+    func setIsMe(_ speakerID: UUID, _ isMe: Bool, in meetingID: Meeting.ID) {
+        update(meetingID) { meeting in
+            for index in meeting.speakers.indices {
+                if meeting.speakers[index].id == speakerID {
+                    meeting.speakers[index].isMe = isMe
+                    // Someone shown on the left shouldn't be labelled "Me".
+                    if !isMe && meeting.speakers[index].name == "Me" {
+                        meeting.speakers[index].name = "Unknown speaker"
+                    }
+                } else if isMe {
+                    meeting.speakers[index].isMe = false
+                }
+            }
+        }
+    }
+
     struct Section: Identifiable {
         let title: String
         var meetings: [Meeting]

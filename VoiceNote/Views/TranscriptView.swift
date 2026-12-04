@@ -118,6 +118,7 @@ private struct PlaybackControl: View {
 }
 
 private struct UtteranceRow: View {
+    @Environment(MeetingStore.self) private var store
     let utterance: Utterance
     let speaker: Speaker?
     let meetingID: Meeting.ID
@@ -139,6 +140,11 @@ private struct UtteranceRow: View {
             }
             .padding(.leading, 40)
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .contextMenu {
+                if let speaker {
+                    Button("This isn't me") { store.setIsMe(speaker.id, false, in: meetingID) }
+                }
+            }
         } else {
             HStack(alignment: .top, spacing: 10) {
                 Avatar(speaker: speaker)
@@ -231,6 +237,11 @@ private struct SpeakerName: View {
                     .frame(width: 200)
                     .onSubmit(save)
                 HStack {
+                    Button("This is me") {
+                        if let speaker { store.setIsMe(speaker.id, true, in: meetingID) }
+                        editing = false
+                    }
+                    .help("Show this speaker's lines on the right, as your own")
                     Spacer()
                     Button("Cancel") { editing = false }
                     Button("Save", action: save).keyboardShortcut(.defaultAction)

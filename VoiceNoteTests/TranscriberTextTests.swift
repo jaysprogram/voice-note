@@ -2,7 +2,7 @@ import Testing
 @testable import VoiceNote
 
 struct TranscriberTextTests {
-    @Test(arguments: ["*Piggy noises*", "*laughs*", "[Music]", "(applause)", "...", "<|endoftext|>"])
+    @Test(arguments: ["*Piggy noises*", "*laughs*", "[Music]", "(applause)", "...", "<|endoftext|>", "*Bangal", "*AHHHHH"])
     func annotationOnlyLinesAreRemoved(_ raw: String) {
         #expect(Transcriber.cleanText(raw) == "")
     }

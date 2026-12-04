@@ -62,8 +62,11 @@ enum DebugSnapshot {
 #endif
 
 #if DEBUG
-/// Debug-only: `VoiceNote --transcribe <meeting folder>` runs the real transcription and merge
-/// on a recorded meeting, prints the result with timings, and quits.
+import SpeakerKit
+import WhisperKit
+
+/// Debug-only: `VoiceNote --transcribe <meeting folder>` transcribes and diarizes a recorded
+/// meeting, prints per-track speakers with calibration stats, and quits.
 enum DebugTranscribe {
     static func startIfRequested() {
         let args = CommandLine.arguments
@@ -72,33 +75,52 @@ enum DebugTranscribe {
 
         Task { @MainActor in
             let transcriber = Transcriber()
+            let identifier = SpeakerIdentifier()
             let clock = ContinuousClock()
             do {
-                let loadTime = try await clock.measure {
-                    try await transcriber.load(.selected) { print($0) }
-                }
-                print("Model ready in \(loadTime)")
+                try await transcriber.load(.selected) { print($0) }
+                let loadTime = try await clock.measure { try await identifier.load { print($0) } }
+                print("Speaker model ready in \(loadTime)")
 
-                var tracks: [String: [TranscriptSegment]] = [:]
+                var results: [String: [TranscriptionResult]] = [:]
+                var diarizations: [String: DiarizationResult] = [:]
                 for name in [AudioRecorder.micFile, AudioRecorder.systemFile] {
                     let url = folder.appendingPathComponent(name)
                     guard FileManager.default.fileExists(atPath: url.path) else { continue }
-                    var segments: [TranscriptSegment] = []
-                    let time = try await clock.measure { segments = try await transcriber.transcribe(url) }
-                    tracks[name] = segments
-                    print("\n== \(name): \(segments.count) segments in \(time)")
-                    segments.forEach { print(String(format: "[%6.2f–%6.2f] %@", $0.start, $0.end, $0.text)) }
+                    results[name] = try await transcriber.transcribeResults(url)
+                    var diarization: DiarizationResult!
+                    let time = try await clock.measure { diarization = try await identifier.diarize(url) }
+                    diarizations[name] = diarization
+                    print("\n== \(name): \(diarization.speakerCount) speakers, diarized in \(time)")
+                    for segment in Transcriber.segments(from: results[name]!, diarization: diarization) {
+                        print(String(format: "[%6.2f–%6.2f] S%@: %@", segment.start, segment.end, segment.speaker.map(String.init) ?? "?", segment.text))
+                    }
                 }
 
-                let me = UUID(), others = UUID()
-                let mic = tracks[AudioRecorder.micFile] ?? [], system = tracks[AudioRecorder.systemFile] ?? []
-                let merged = TranscriptMerger.merge(mic: mic, system: system, me: me, others: others)
-                print("\n== Merged (\(mic.filter { TranscriptMerger.isBleed($0, system: system) }.count) mic segments dropped as bleed)")
-                merged.forEach { print(String(format: "[%6.2f] %@: %@", $0.start, $0.speakerID == me ? "Me" : "Others", $0.text)) }
+                if let mic = diarizations[AudioRecorder.micFile], let system = diarizations[AudioRecorder.systemFile] {
+                    print("\n== Mic voices vs call")
+                    for voice in mic.voices {
+                        let distances = system.speakerCentroidEmbeddings.values.map { String(format: "%.3f", SpeakerMatcher.cosineDistance(voice.centroid, $0)) }
+                        let overlap = SpeakerMatcher.overlapFraction(of: voice.spans, with: system.speechSpans)
+                        print(String(format: "overlap with call %.0f%%, voice distance %@", overlap * 100, distances.joined(separator: ", ")))
+                    }
+                }
+
+                let me = Speaker.me()
+                let merged = MeetingPipeline.assemble(
+                    micResults: results[AudioRecorder.micFile] ?? [], micDiarization: diarizations[AudioRecorder.micFile],
+                    systemResults: results[AudioRecorder.systemFile] ?? [], systemDiarization: diarizations[AudioRecorder.systemFile],
+                    template: .meeting,
+                    me: me
+                )
+                let names = Dictionary(uniqueKeysWithValues: merged.speakers.map { ($0.id, $0.name) })
+                print("\n== Final transcript (\(merged.speakers.map(\.name).joined(separator: ", ")))")
+                merged.utterances.forEach { print(String(format: "[%6.2f] %@: %@", $0.start, names[$0.speakerID] ?? "?", $0.text)) }
             } catch {
                 print("FAILED: \(error)")
             }
             await transcriber.unload()
+            await identifier.unload()
             exit(0)
         }
     }

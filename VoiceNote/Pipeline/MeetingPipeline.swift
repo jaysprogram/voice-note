@@ -1,9 +1,12 @@
 import Foundation
 import Observation
+import os
+import SpeakerKit
+import WhisperKit
 
 /// Post-recording pipeline: transcribe → identify speakers → summarize.
-/// Meetings are processed one at a time so only one model is in memory.
-/// Speaker identification (milestone 4) and summaries (milestone 5) are still to come.
+/// Meetings are processed one at a time so only one set of models is in memory.
+/// Summaries (milestone 5) are still to come.
 @Observable
 final class MeetingPipeline {
     /// Short status line per meeting, such as "Downloading speech model… 42%".
@@ -12,6 +15,8 @@ final class MeetingPipeline {
     @ObservationIgnored private let store: MeetingStore
     @ObservationIgnored private let simulate: Bool
     @ObservationIgnored private let transcriber = Transcriber()
+    @ObservationIgnored private let identifier = SpeakerIdentifier()
+    @ObservationIgnored private let log = Logger(subsystem: "VoiceNote", category: "MeetingPipeline")
     @ObservationIgnored private var queue: [Meeting.ID] = []
     @ObservationIgnored private var isRunning = false
 
@@ -36,6 +41,7 @@ final class MeetingPipeline {
                 }
             }
             await transcriber.unload()
+            await identifier.unload()
             isRunning = false
         }
     }
@@ -45,30 +51,50 @@ final class MeetingPipeline {
         let folder = store.folder(for: id)
         let micURL = folder.appendingPathComponent(AudioRecorder.micFile)
         let systemURL = folder.appendingPathComponent(AudioRecorder.systemFile)
-        let fileManager = FileManager.default
+        let hasMic = FileManager.default.fileExists(atPath: micURL.path)
+        let hasSystem = FileManager.default.fileExists(atPath: systemURL.path)
+        let report: @Sendable (String) -> Void = { [weak self] status in
+            Task { @MainActor in self?.detail[id] = status }
+        }
 
         do {
-            try await transcriber.load(.selected) { [weak self] status in
-                Task { @MainActor in self?.detail[id] = status }
-            }
+            try await transcriber.load(.selected, progress: report)
 
             detail[id] = "Transcribing your mic…"
-            let mic = fileManager.fileExists(atPath: micURL.path) ? try await transcriber.transcribe(micURL) : []
+            let micResults = hasMic ? try await transcriber.transcribeResults(micURL) : []
 
             detail[id] = "Transcribing system audio…"
-            let system = fileManager.fileExists(atPath: systemURL.path) ? try await transcriber.transcribe(systemURL) : []
+            let systemResults = hasSystem ? try await transcriber.transcribeResults(systemURL) : []
+
+            store.update(id) { $0.status = .processing(.diarizing) }
+            let hasSpeech = { (results: [TranscriptionResult]) in results.contains { !$0.segments.isEmpty } }
+            var micDiarization: DiarizationResult?
+            var systemDiarization: DiarizationResult?
+            do {
+                try await identifier.load(progress: report)
+                detail[id] = "Telling voices apart…"
+                if hasSpeech(micResults) { micDiarization = try await identifier.diarize(micURL) }
+                if hasSpeech(systemResults) { systemDiarization = try await identifier.diarize(systemURL) }
+            } catch {
+                // Speaker labels are a bonus; keep the transcript even if they fail.
+                log.error("Speaker identification failed: \(error.localizedDescription)")
+            }
 
             store.update(id) { meeting in
                 let me = meeting.speakers.first(where: \.isMe) ?? .me()
-                let others = meeting.speakers.first(where: { !$0.isMe }) ?? Speaker(name: "Others", colorIndex: 0)
-                meeting.utterances = TranscriptMerger.merge(mic: mic, system: system, me: me.id, others: others.id)
-                let hasOthers = meeting.utterances.contains { $0.speakerID == others.id }
-                meeting.speakers = hasOthers ? [me, others] : [me]
+                let merged = Self.assemble(
+                    micResults: micResults, micDiarization: micDiarization,
+                    systemResults: systemResults, systemDiarization: systemDiarization,
+                    template: meeting.template,
+                    me: me
+                )
+                meeting.speakers = merged.speakers.isEmpty ? [me] : merged.speakers
+                meeting.utterances = merged.utterances
                 meeting.summary = meeting.utterances.isEmpty
                     ? "## No speech found\nThe recording didn't contain any speech VoiceNote could transcribe."
                     : """
                     ## Summary coming soon
-                    The transcript is ready on the right. Speaker names arrive in milestone 4 and AI summaries in milestone 5.
+                    The transcript is ready on the right. Click a speaker's name to rename them. AI summaries arrive in milestone 5.
                     """
                 meeting.status = .ready
             }
@@ -76,6 +102,34 @@ final class MeetingPipeline {
             store.update(id) { $0.status = .failed("Transcription failed: \(error.localizedDescription)") }
         }
         detail[id] = nil
+    }
+
+    /// Turns per-track transcripts and diarizations into one conversation with speakers.
+    static func assemble(
+        micResults: [TranscriptionResult], micDiarization: DiarizationResult?,
+        systemResults: [TranscriptionResult], systemDiarization: DiarizationResult?,
+        template: MeetingTemplate,
+        me: Speaker
+    ) -> TranscriptMerger.Result {
+        let mic = Transcriber.segments(from: micResults, diarization: micDiarization)
+        let system = Transcriber.segments(from: systemResults, diarization: systemDiarization)
+        let micHearsCall: Bool = {
+            guard let micDiarization, let systemDiarization else { return false }
+            return SpeakerMatcher.micHearsCall(
+                micVoices: micDiarization.voices,
+                callVoices: Array(systemDiarization.speakerCentroidEmbeddings.values),
+                callSpeech: systemDiarization.speechSpans
+            )
+        }()
+        return TranscriptMerger.merge(
+            mic: mic,
+            system: system,
+            systemSpeech: systemDiarization?.speechSpans ?? [],
+            micHearsCall: micHearsCall,
+            // One voice at a lecture is the lecturer; in a meeting it's most likely you.
+            singleVoiceIsMe: template != .lecture,
+            me: me
+        )
     }
 
     /// Demo mode: walk through the stages without loading any models.

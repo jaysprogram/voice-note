@@ -12,6 +12,7 @@ let package = Package(
             name: "VoiceNote",
             dependencies: [
                 .product(name: "WhisperKit", package: "WhisperKit"),
+                .product(name: "SpeakerKit", package: "WhisperKit"),
             ],
             path: "VoiceNote",
             swiftSettings: [.swiftLanguageMode(.v5)]

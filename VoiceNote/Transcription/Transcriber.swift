@@ -1,4 +1,6 @@
 import AVFoundation
+import os
+import SpeakerKit
 import WhisperKit
 
 /// A stretch of speech with its time range in the recording, in seconds.
@@ -6,6 +8,8 @@ struct TranscriptSegment: Equatable {
     var start: TimeInterval
     var end: TimeInterval
     var text: String
+    /// Speaker number from diarization, local to the track it came from.
+    var speaker: Int? = nil
 }
 
 /// Wraps WhisperKit: downloads the model once into Application Support (offline after that),
@@ -33,6 +37,8 @@ final class Transcriber {
 
         var errorDescription: String? { "The speech model isn't loaded." }
     }
+
+    private static let log = Logger(subsystem: "VoiceNote", category: "Transcriber")
 
     static let modelsDirectory = URL.applicationSupportDirectory
         .appendingPathComponent("VoiceNote", isDirectory: true)
@@ -62,7 +68,9 @@ final class Transcriber {
         loadedModel = model
     }
 
-    func transcribe(_ url: URL) async throws -> [TranscriptSegment] {
+    /// WhisperKit's results with unreliable segments already removed. Kept in this form
+    /// (with word timings) so speakers can be assigned word by word.
+    func transcribeResults(_ url: URL) async throws -> [TranscriptionResult] {
         guard let whisper else { throw TranscriberError.notLoaded }
         let options = DecodingOptions(
             task: .transcribe,
@@ -71,14 +79,15 @@ final class Transcriber {
             chunkingStrategy: .vad
         )
         let results = try await whisper.transcribe(audioPath: url.path, decodeOptions: options)
-        let duration = (try? AVAudioFile(forReading: url)).map { Double($0.length) / $0.fileFormat.sampleRate } ?? .infinity
+        let duration = (try? AVAudioFile(forReading: url)).map { Float($0.length) / Float($0.fileFormat.sampleRate) } ?? .infinity
+        for result in results {
+            result.segments = result.segments.compactMap { Self.reliable($0, audioDuration: duration) }
+        }
         return results
-            .flatMap(\.segments)
-            .compactMap(Self.segment)
-            // Whisper sometimes invents a line ("Thank you.") in the padding past the end of the audio.
-            .filter { $0.start < duration - 0.1 }
-            .map { TranscriptSegment(start: $0.start, end: min($0.end, duration), text: $0.text) }
-            .sorted { $0.start < $1.start }
+    }
+
+    func transcribe(_ url: URL) async throws -> [TranscriptSegment] {
+        Self.segments(from: try await transcribeResults(url))
     }
 
     func unload() async {
@@ -87,16 +96,51 @@ final class Transcriber {
         loadedModel = nil
     }
 
+    /// Turns WhisperKit results into display segments. With a diarization, each Whisper segment is
+    /// split wherever the speaker changes and tagged with that track's speaker number.
+    static func segments(from results: [TranscriptionResult], diarization: DiarizationResult? = nil) -> [TranscriptSegment] {
+        let segments: [TranscriptSegment]
+        if let diarization {
+            segments = diarization.addSpeakerInfo(to: results).flatMap { $0 }.compactMap { part in
+                let text = cleanText(part.text)
+                guard !text.isEmpty else { return nil }
+                return TranscriptSegment(start: TimeInterval(part.startTime), end: TimeInterval(part.endTime), text: text, speaker: part.speaker.speakerId)
+            }
+        } else {
+            segments = results.flatMap(\.segments).compactMap { segment in
+                let text = cleanText(segment.text)
+                guard !text.isEmpty else { return nil }
+                return TranscriptSegment(start: TimeInterval(segment.start), end: TimeInterval(segment.end), text: text)
+            }
+        }
+        return segments.sorted { $0.start < $1.start }
+    }
+
     // MARK: - Helpers
 
     /// Drops what Whisper itself flags as unreliable: likely silence with low confidence
-    /// (where it invents "Thank you." and friends) and repetitive loops.
-    private static func segment(_ segment: TranscriptionSegment) -> TranscriptSegment? {
-        if segment.noSpeechProb > 0.6 && segment.avgLogprob < -1 { return nil }
-        if segment.compressionRatio > 2.4 { return nil }
-        let text = cleanText(segment.text)
-        guard !text.isEmpty else { return nil }
-        return TranscriptSegment(start: TimeInterval(segment.start), end: TimeInterval(segment.end), text: text)
+    /// (where it invents "Thank you." and friends), repetitive loops, and lines in the
+    /// padding past the end of the audio.
+    private static func reliable(_ segment: TranscriptionSegment, audioDuration: Float) -> TranscriptionSegment? {
+        let wordCount = cleanText(segment.text).split(separator: " ").count
+        let reason: String? =
+            segment.noSpeechProb > 0.6 && segment.avgLogprob < -1 ? "likely silence" :
+            segment.compressionRatio > 2.4 ? "repetitive" :
+            segment.start >= audioDuration - 0.1 ? "past end of audio" :
+            // Whisper's classic invented "you" stretched across a long quiet stretch.
+            segment.end - segment.start > 3 && wordCount <= 2 ? "too few words for its length" : nil
+        if let reason {
+            log.debug("Dropped segment (\(reason, privacy: .public)) [\(segment.start)–\(segment.end)] noSpeech=\(segment.noSpeechProb) logprob=\(segment.avgLogprob) compression=\(segment.compressionRatio): \(segment.text, privacy: .private)")
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["VOICENOTE_DEBUG_SEGMENTS"] != nil {
+                print(String(format: "  dropped (%@) [%.2f–%.2f] noSpeech=%.2f logprob=%.2f compression=%.2f: %@", reason, segment.start, segment.end, segment.noSpeechProb, segment.avgLogprob, segment.compressionRatio, segment.text))
+            }
+            #endif
+            return nil
+        }
+        var segment = segment
+        segment.end = min(segment.end, audioDuration)
+        return segment
     }
 
     /// Removes special tokens and sound annotations Whisper adds (`*laughs*`, `[Music]`, `(applause)`),
@@ -105,6 +149,8 @@ final class Transcriber {
         var text = raw
             .replacingOccurrences(of: #"<\|[^|]*\|>"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"\*[^*]*\*|\[[^\]]*\]|\([^)]*\)"#, with: "", options: .regularExpression)
+            // An annotation Whisper didn't close ("*Bangal").
+            .replacingOccurrences(of: #"\*\S*"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
 

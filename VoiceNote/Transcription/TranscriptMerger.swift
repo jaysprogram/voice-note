@@ -1,25 +1,92 @@
 import Foundation
 
-/// Combines the mic and system-audio transcripts into one conversation.
+/// Combines the mic and system-audio transcripts into one conversation with speakers.
 enum TranscriptMerger {
     /// How far apart (seconds) a mic segment and a system segment can be and still count as the same moment.
     static let bleedTolerance: TimeInterval = 1.5
     /// Share of a mic segment's words that must also appear in the system track for it to count as bleed.
     static let bleedThreshold = 0.6
+    /// When the mic is hearing the call, a mic segment that overlaps call speech this much is treated as echo.
+    static let echoOverlapThreshold = 0.5
     /// Consecutive lines from the same speaker closer than this (seconds) are shown as one message.
     static let groupingGap: TimeInterval = 1.5
     static let maxGroupedLength = 400
 
-    /// Mic lines become `me`, system lines become `others`. Without headphones the mic also hears
-    /// the call, so a mic segment that mostly repeats what the system track said at the same
-    /// time is dropped. Consecutive lines by the same speaker are joined.
-    static func merge(mic: [TranscriptSegment], system: [TranscriptSegment], me: UUID, others: UUID) -> [Utterance] {
-        let ownSpeech = mic.filter { !isBleed($0, system: system) }
-        let lines = ownSpeech.map { ($0, me) } + system.map { ($0, others) }
-        let sorted = lines.sorted { $0.0.start < $1.0.start }
+    struct Result {
+        var speakers: [Speaker]
+        var utterances: [Utterance]
+    }
 
+    /// - Call (system track has speech): mic lines are `me`; each voice on the system track becomes
+    ///   "Speaker N". Mic lines that echo the call are dropped: by matching words, and, when
+    ///   `micHearsCall` (speakers instead of headphones), by talking at the same time as the call.
+    /// - In person / lecture (no system speech): the mic's voices become "Speaker N". A single voice
+    ///   is `me` when `singleVoiceIsMe` (a voice memo rather than a lecture). Without diarization
+    ///   everything is `me`.
+    /// - Parameter systemSpeech: When someone on the call was talking (seconds), from diarization.
+    static func merge(
+        mic: [TranscriptSegment],
+        system: [TranscriptSegment],
+        systemSpeech: [(Double, Double)] = [],
+        micHearsCall: Bool = false,
+        singleVoiceIsMe: Bool = true,
+        me: Speaker
+    ) -> Result {
+        var speakers: [Speaker] = []
+        var lines: [(segment: TranscriptSegment, speakerID: UUID)] = []
+
+        if system.isEmpty {
+            let (voices, labels) = label(mic)
+            if voices.count > 1 || (voices.count == 1 && !singleVoiceIsMe) {
+                speakers = voices
+                lines = Array(zip(mic, labels))
+            } else {
+                speakers = mic.isEmpty ? [] : [me]
+                lines = mic.map { ($0, me.id) }
+            }
+        } else {
+            let callSpeech = systemSpeech.isEmpty ? system.map { ($0.start, $0.end) } : systemSpeech
+            let ownSpeech = mic.filter { segment in
+                if isBleed(segment, system: system) { return false }
+                let overlap = SpeakerMatcher.overlapFraction(of: [(segment.start, segment.end)], with: callSpeech)
+                return !(micHearsCall && overlap >= echoOverlapThreshold)
+            }
+            let (voices, labels) = label(system)
+            speakers = (ownSpeech.isEmpty ? [] : [me]) + voices
+            lines = ownSpeech.map { ($0, me.id) } + Array(zip(system, labels))
+        }
+
+        return Result(speakers: speakers, utterances: group(lines.sorted { $0.segment.start < $1.segment.start }))
+    }
+
+    /// Gives each diarized voice a "Speaker N" in order of first appearance. Segments the
+    /// diarizer couldn't attribute take the speaker of the line before them (or after, at the start).
+    static func label(_ segments: [TranscriptSegment]) -> (speakers: [Speaker], labels: [UUID]) {
+        var speakers: [Speaker] = []
+        var byCluster: [Int: UUID] = [:]
+        var labels: [UUID?] = segments.map { segment in
+            guard let cluster = segment.speaker else { return nil }
+            if let id = byCluster[cluster] { return id }
+            let speaker = Speaker(name: "Speaker \(speakers.count + 1)", colorIndex: speakers.count)
+            speakers.append(speaker)
+            byCluster[cluster] = speaker.id
+            return speaker.id
+        }
+
+        if speakers.isEmpty {
+            let speaker = Speaker(name: "Speaker 1", colorIndex: 0)
+            return (segments.isEmpty ? [] : [speaker], segments.map { _ in speaker.id })
+        }
+        var previous = labels.first { $0 != nil } ?? nil
+        for index in labels.indices {
+            if let label = labels[index] { previous = label } else { labels[index] = previous }
+        }
+        return (speakers, labels.map { $0! })
+    }
+
+    static func group(_ lines: [(segment: TranscriptSegment, speakerID: UUID)]) -> [Utterance] {
         var utterances: [Utterance] = []
-        for (segment, speaker) in sorted {
+        for (segment, speaker) in lines {
             if var last = utterances.last,
                last.speakerID == speaker,
                segment.start - last.end <= groupingGap,
