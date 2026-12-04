@@ -21,6 +21,10 @@ struct MeetingDetailView: View {
                         Text("Your notes become the outline of the summary. Jot down what matters and VoiceNote fills in the rest from the transcript.")
                             .font(.system(size: 12.5))
                             .foregroundStyle(Theme.textTertiary)
+                    case .processing(.summarizing) where !meeting.summary.isEmpty:
+                        // The summary streams in as the model writes it.
+                        summarySection(isWriting: true)
+                        notesSection
                     case .processing(let stage):
                         ProcessingCard(stage: stage, detail: pipeline.detail[meetingID])
                         notesSection
@@ -28,7 +32,7 @@ struct MeetingDetailView: View {
                         FailedCard(message: message) { pipeline.process(meetingID) }
                         notesSection
                     case .ready:
-                        summarySection
+                        summarySection(isWriting: false)
                         notesSection
                     }
                 }
@@ -110,24 +114,34 @@ struct MeetingDetailView: View {
         }
     }
 
-    private var summarySection: some View {
+    private func summarySection(isWriting: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 4) {
                 Label("Summary", systemImage: "sparkles")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Theme.accent)
+                    .symbolEffect(.pulse, isActive: isWriting)
+                if isWriting {
+                    Text("Writing…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textTertiary)
+                }
                 Spacer()
-                IconButton(systemName: editingSummary ? "checkmark" : "pencil", help: editingSummary ? "Done" : "Edit summary") {
-                    editingSummary.toggle()
+                if !isWriting {
+                    IconButton(systemName: editingSummary ? "checkmark" : "pencil", help: editingSummary ? "Done" : "Edit summary") {
+                        editingSummary.toggle()
+                    }
+                    IconButton(systemName: "doc.on.doc", help: "Copy summary") {
+                        copy(store.meeting(meetingID)?.summary ?? "")
+                    }
+                    IconButton(systemName: "arrow.clockwise", help: "Regenerate summary from the transcript, your notes and the template") {
+                        editingSummary = false
+                        pipeline.regenerateSummary(meetingID)
+                    }
                 }
-                IconButton(systemName: "doc.on.doc", help: "Copy summary") {
-                    copy(store.meeting(meetingID)?.summary ?? "")
-                }
-                IconButton(systemName: "arrow.clockwise", help: "Regenerate (coming in milestone 5)") {}
-                    .disabled(true)
             }
 
-            if editingSummary {
+            if editingSummary && !isWriting {
                 TextEditor(text: store.binding(meetingID, \.summary, default: ""))
                     .font(.system(size: 14, design: .monospaced))
                     .scrollContentBackground(.hidden)

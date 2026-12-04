@@ -3,7 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @AppStorage("defaultTemplate") private var template: MeetingTemplate = .meeting
     @AppStorage("asrModel") private var asrModel = "large-v3-turbo"
-    @AppStorage("llmModel") private var llmModel = "Qwen3-4B-Instruct-2507-4bit"
+    @AppStorage("llmModel") private var llmModel = Summarizer.Model.default.rawValue
 
     var body: some View {
         Form {
@@ -18,9 +18,7 @@ struct SettingsView: View {
                     Text("Whisper large-v3-turbo (best, ~630 MB)").tag("large-v3-turbo")
                 }
                 Picker("Summary model", selection: $llmModel) {
-                    Text("Qwen3 4B Instruct (~2.3 GB)").tag("Qwen3-4B-Instruct-2507-4bit")
-                    Text("Qwen3 8B (~4.6 GB)").tag("Qwen3-8B-4bit")
-                    Text("Gemma 3 12B (~7 GB, tight on 16 GB)").tag("gemma-3-12b-it-4bit")
+                    ForEach(Summarizer.Model.allCases) { Text($0.displayName).tag($0.rawValue) }
                 }
             } header: {
                 Text("Models")

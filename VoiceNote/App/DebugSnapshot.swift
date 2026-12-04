@@ -128,3 +128,130 @@ enum DebugTranscribe {
     }
 }
 #endif
+
+#if DEBUG
+import MLX
+
+/// Debug-only: `VoiceNote --summarize <meeting folder | demo> [--model <hugging face id>]`
+/// writes the summary with timings and peak GPU memory, then quits. Used to compare models.
+enum DebugSummarize {
+    static func startIfRequested() {
+        let args = CommandLine.arguments
+        guard let flag = args.firstIndex(of: "--summarize"), args.indices.contains(flag + 1) else { return }
+        let source = args[flag + 1]
+        let model = args.firstIndex(of: "--model").flatMap { args.indices.contains($0 + 1) ? Summarizer.Model(rawValue: args[$0 + 1]) : nil } ?? .selected
+
+        Task { @MainActor in
+            let meeting: Meeting
+            if source == "demo" {
+                meeting = MockData.meetings[0]
+            } else if source == "demo-long" {
+                // ~20k tokens (about 1.5 hours of talk) from the samples repeated: for timing the
+                // part-by-part path and its memory, not for judging summary quality.
+                var long = MockData.meetings[0]
+                let samples = MockData.meetings.prefix(3)
+                long.speakers = samples.flatMap(\.speakers)
+                long.utterances = (0..<40).flatMap { round in
+                    samples.flatMap(\.utterances).map { utterance in
+                        var copy = utterance
+                        copy.start += Double(round) * 140
+                        copy.end += Double(round) * 140
+                        return copy
+                    }
+                }
+                meeting = long
+            } else {
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: source).appendingPathComponent("meeting.json")),
+                      let decoded = try? decoder.decode(Meeting.self, from: data) else {
+                    print("Couldn't read meeting.json in \(source)")
+                    exit(1)
+                }
+                meeting = decoded
+            }
+
+            let summarizer = Summarizer()
+            let clock = ContinuousClock()
+            do {
+                print("Model: \(model.rawValue)")
+                print("Transcript: \(meeting.utterances.count) lines, ~\(SummaryText.estimatedTokens(Prompts.transcript(meeting))) tokens")
+                let loadTime = try await clock.measure {
+                    try await summarizer.load(model) { print($0) }
+                }
+                print("Loaded in \(loadTime)")
+                MLX.Memory.peakMemory = 0
+
+                var firstText: ContinuousClock.Instant?
+                let start = clock.now
+                let output = try await MeetingPipeline.writeSummary(for: meeting, model: model, summarizer: summarizer, report: { print($0) }) { text in
+                    if firstText == nil, !text.isEmpty { firstText = clock.now }
+                }
+                let total = clock.now - start
+                let (title, body) = SummaryText.splitTitle(SummaryText.cleaned(output))
+                print("\n== Title: \(title ?? "(none)")\n\(body)\n")
+                print("First text after \(firstText.map { $0 - start } ?? .zero), done in \(total), ~\(SummaryText.estimatedTokens(output)) tokens written")
+                print(String(format: "Peak GPU memory: %.2f GB", Double(MLX.Memory.peakMemory) / 1_073_741_824))
+            } catch {
+                print("FAILED: \(error)")
+            }
+            summarizer.unload()
+            exit(0)
+        }
+    }
+}
+#endif
+
+#if DEBUG
+/// Debug-only: `VoiceNote --process <meeting folder>` copies a recorded meeting into a temporary
+/// library and runs the app's real pipeline on it end to end (the original is untouched).
+enum DebugProcess {
+    static func startIfRequested() {
+        let args = CommandLine.arguments
+        guard let flag = args.firstIndex(of: "--process"), args.indices.contains(flag + 1) else { return }
+        let source = URL(fileURLWithPath: args[flag + 1], isDirectory: true)
+
+        Task { @MainActor in
+            let library = MeetingLibrary(root: URL.temporaryDirectory.appendingPathComponent("VoiceNote-process-\(UUID().uuidString)", isDirectory: true))
+            guard let id = UUID(uuidString: source.lastPathComponent) else {
+                print("Expected a meeting folder named by its ID")
+                exit(1)
+            }
+            try? FileManager.default.createDirectory(at: library.root, withIntermediateDirectories: true)
+            try! FileManager.default.copyItem(at: source, to: library.folder(for: id))
+
+            let store = MeetingStore(library: library)
+            store.update(id) { $0.title = "New meeting" }
+            let pipeline = MeetingPipeline(store: store)
+            let clock = ContinuousClock()
+            let start = clock.now
+            pipeline.process(id)
+
+            var lastStatus = ""
+            while true {
+                let meeting = store.meeting(id)!
+                let status = "\(meeting.status) \(pipeline.detail[id] ?? "")"
+                if status != lastStatus {
+                    print(String(format: "[%5.1fs] %@", (clock.now - start).components.seconds.doubleValue, status))
+                    lastStatus = status
+                }
+                if meeting.status == .ready || { if case .failed = meeting.status { return true }; return false }() { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+
+            let meeting = store.meeting(id)!
+            print("\n== \(meeting.title)  (\(clock.now - start) total)")
+            for utterance in meeting.utterances {
+                print("[\(utterance.start.clockString)] \(meeting.speaker(utterance.speakerID)?.name ?? "?"): \(utterance.text)")
+            }
+            print("\n\(meeting.summary)")
+            try? FileManager.default.removeItem(at: library.root)
+            exit(0)
+        }
+    }
+}
+
+private extension Int64 {
+    var doubleValue: Double { Double(self) }
+}
+#endif

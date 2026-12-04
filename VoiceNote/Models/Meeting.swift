@@ -129,6 +129,11 @@ struct Meeting: Identifiable, Codable, Hashable {
         speakers.first { $0.id == id }
     }
 
+    /// Still called "New meeting" / "New lecture" / "New 1:1", so a generated title may replace it.
+    var hasDefaultTitle: Bool {
+        MeetingTemplate.allCases.contains { title == "New \($0.title.lowercased())" }
+    }
+
     /// First prose line of the summary, for previews.
     var preview: String {
         summary

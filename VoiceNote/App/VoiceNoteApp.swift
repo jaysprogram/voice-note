@@ -19,6 +19,8 @@ struct VoiceNoteApp: App {
         #if DEBUG
         DebugSnapshot.startIfRequested(store: store, recorder: recorder)
         DebugTranscribe.startIfRequested()
+        DebugSummarize.startIfRequested()
+        DebugProcess.startIfRequested()
         #endif
     }
 

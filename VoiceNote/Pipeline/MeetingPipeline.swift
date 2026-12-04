@@ -5,8 +5,8 @@ import SpeakerKit
 import WhisperKit
 
 /// Post-recording pipeline: transcribe → identify speakers → summarize.
-/// Meetings are processed one at a time so only one set of models is in memory.
-/// Summaries (milestone 5) are still to come.
+/// Jobs run one at a time, and the speech models are unloaded before the summary model
+/// loads, so only one set of models is in memory at once.
 @Observable
 final class MeetingPipeline {
     /// Short status line per meeting, such as "Downloading speech model… 42%".
@@ -16,9 +16,23 @@ final class MeetingPipeline {
     @ObservationIgnored private let simulate: Bool
     @ObservationIgnored private let transcriber = Transcriber()
     @ObservationIgnored private let identifier = SpeakerIdentifier()
+    @ObservationIgnored private let summarizer = Summarizer()
     @ObservationIgnored private let log = Logger(subsystem: "VoiceNote", category: "MeetingPipeline")
-    @ObservationIgnored private var queue: [Meeting.ID] = []
+    @ObservationIgnored private var queue: [Job] = []
     @ObservationIgnored private var isRunning = false
+
+    private enum Job: Equatable {
+        /// Transcribe, identify speakers, then summarize.
+        case full(Meeting.ID)
+        /// Summarize the existing transcript again (Regenerate).
+        case summary(Meeting.ID)
+
+        var meetingID: Meeting.ID {
+            switch self {
+            case .full(let id), .summary(let id): id
+            }
+        }
+    }
 
     init(store: MeetingStore, simulate: Bool = false) {
         self.store = store
@@ -26,22 +40,35 @@ final class MeetingPipeline {
     }
 
     func process(_ id: Meeting.ID) {
-        guard !queue.contains(id) else { return }
-        queue.append(id)
-        store.update(id) { $0.status = .processing(.transcribing) }
+        enqueue(.full(id), stage: .transcribing)
+    }
+
+    /// Writes the summary again from the current transcript, notes and template.
+    func regenerateSummary(_ id: Meeting.ID) {
+        enqueue(.summary(id), stage: .summarizing)
+    }
+
+    private func enqueue(_ job: Job, stage: ProcessingStage) {
+        guard !queue.contains(where: { $0.meetingID == job.meetingID }) else { return }
+        queue.append(job)
+        store.update(job.meetingID) { $0.status = .processing(stage) }
         guard !isRunning else { return }
         isRunning = true
         Task { @MainActor in
             while !queue.isEmpty {
-                let next = queue.removeFirst()
-                if simulate {
-                    await simulateRun(next)
-                } else {
-                    await run(next)
+                let job = queue.removeFirst()
+                switch job {
+                case .full(let id) where simulate:
+                    await simulateRun(id)
+                case .full(let id):
+                    await run(id)
+                case .summary(let id):
+                    await summarize(id)
                 }
             }
             await transcriber.unload()
             await identifier.unload()
+            summarizer.unload()
             isRunning = false
         }
     }
@@ -98,18 +125,90 @@ final class MeetingPipeline {
                 )
                 meeting.speakers = merged.speakers.isEmpty ? [me] : merged.speakers
                 meeting.utterances = merged.utterances
-                meeting.summary = meeting.utterances.isEmpty
-                    ? "## No speech found\nThe recording didn't contain any speech VoiceNote could transcribe."
-                    : """
-                    ## Summary coming soon
-                    The transcript is ready on the right. Click a speaker's name to rename them. AI summaries arrive in milestone 5.
-                    """
-                meeting.status = .ready
             }
         } catch {
             store.update(id) { $0.status = .failed("Transcription failed: \(error.localizedDescription)") }
+            detail[id] = nil
+            return
+        }
+
+        // Free the speech models before the much larger summary model loads.
+        await transcriber.unload()
+        await identifier.unload()
+        await summarize(id)
+    }
+
+    @MainActor
+    private func summarize(_ id: Meeting.ID) async {
+        guard let meeting = store.meeting(id) else { return }
+        guard !meeting.utterances.isEmpty else {
+            store.update(id) {
+                $0.summary = "## No speech found\nThe recording didn't contain any speech VoiceNote could transcribe."
+                $0.status = .ready
+            }
+            detail[id] = nil
+            return
+        }
+
+        store.update(id) {
+            $0.summary = ""
+            $0.status = .processing(.summarizing)
+        }
+        let report: @Sendable (String) -> Void = { [weak self] status in
+            Task { @MainActor in self?.detail[id] = status }
+        }
+
+        do {
+            let model = Summarizer.Model.selected
+            try await summarizer.load(model, progress: report)
+            let output = try await Self.writeSummary(for: meeting, model: model, summarizer: summarizer, report: report) { [weak self] text in
+                self?.store.update(id) { $0.summary = SummaryText.splitTitle(SummaryText.cleaned(text)).body }
+            }
+            let (title, body) = SummaryText.splitTitle(SummaryText.cleaned(output))
+            store.update(id) { meeting in
+                meeting.summary = body
+                if let title, meeting.hasDefaultTitle { meeting.title = title }
+                meeting.status = .ready
+            }
+        } catch {
+            log.error("Summary failed: \(error.localizedDescription)")
+            store.update(id) {
+                $0.summary = "## Summary unavailable\n\(error.localizedDescription) The transcript is saved; use **Regenerate** to try again."
+                $0.status = .ready
+            }
         }
         detail[id] = nil
+    }
+
+    /// Summarizes in one pass when the transcript fits, otherwise takes notes on each part
+    /// and combines them. `onText` receives the final summary as it streams.
+    static func writeSummary(
+        for meeting: Meeting,
+        model: Summarizer.Model,
+        summarizer: Summarizer,
+        report: @escaping @Sendable (String) -> Void,
+        onText: @escaping @MainActor (String) -> Void
+    ) async throws -> String {
+        let transcript = Prompts.transcript(meeting)
+        let request: String
+        if SummaryText.estimatedTokens(transcript) <= model.singlePassTokens {
+            request = Prompts.summaryRequest(transcript: transcript, notes: meeting.notes)
+        } else {
+            let parts = SummaryText.chunks(transcript, maxTokens: 6_000)
+            var partNotes: [String] = []
+            for (index, part) in parts.enumerated() {
+                report("Reading part \(index + 1) of \(parts.count)…")
+                let notes = try await summarizer.generate(
+                    instructions: Prompts.partSystem,
+                    prompt: Prompts.partRequest(part, index: index, of: parts.count),
+                    maxTokens: 700
+                )
+                partNotes.append(SummaryText.cleaned(notes))
+            }
+            request = Prompts.combineRequest(partNotes: partNotes, notes: meeting.notes)
+        }
+        report("Writing summary…")
+        return try await summarizer.generate(instructions: Prompts.system(for: meeting.template), prompt: request, onText: onText)
     }
 
     /// Turns per-track transcripts and diarizations into one conversation with speakers.
