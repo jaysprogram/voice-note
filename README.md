@@ -19,8 +19,8 @@ A local, private meeting and lecture notetaker for macOS. It records your mic an
 | 1 | Three-pane UI and recording bar | ✅ |
 | 2 | Mic + system audio recording | ✅ |
 | 3 | Transcription with WhisperKit (large-v3-turbo) | ✅ |
-| 4 | Speaker identification with SpeakerKit (pyannote) | 🚧 |
-| 5 | Summaries with MLX (Qwen3 4B) | |
+| 4 | Speaker identification with SpeakerKit (pyannote) | ✅ |
+| 5 | Summaries with MLX (Qwen3 4B) | 🚧 |
 | 6 | Live transcript while recording | |
 | 7 | Onboarding, model manager, search, export | |
 
