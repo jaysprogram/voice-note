@@ -19,6 +19,11 @@ struct TranscriberTextTests {
         #expect(Transcriber.cleanText("He said \"ship it\" and \"go\"") == "He said \"ship it\" and \"go\"")
     }
 
+    @Test func leadingDialogueDashIsRemoved() {
+        #expect(Transcriber.cleanText("- Oh, true, it's my birthday.") == "Oh, true, it's my birthday.")
+        #expect(Transcriber.cleanText("well-known co-op") == "well-known co-op")
+    }
+
     @Test func speechIsUnchanged() {
         #expect(Transcriber.cleanText(" Hi. How are you? ") == "Hi. How are you?")
     }

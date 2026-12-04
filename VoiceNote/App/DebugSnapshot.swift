@@ -87,11 +87,13 @@ enum DebugTranscribe {
                 for name in [AudioRecorder.micFile, AudioRecorder.systemFile] {
                     let url = folder.appendingPathComponent(name)
                     guard FileManager.default.fileExists(atPath: url.path) else { continue }
-                    results[name] = try await transcriber.transcribeResults(url)
+                    var trackResults = try await transcriber.transcribeResults(url)
                     var diarization: DiarizationResult!
                     let time = try await clock.measure { diarization = try await identifier.diarize(url) }
                     diarizations[name] = diarization
-                    print("\n== \(name): \(diarization.speakerCount) speakers, diarized in \(time)")
+                    let filled = try await transcriber.fillGaps(in: &trackResults, url: url, speech: diarization.speechSpans)
+                    results[name] = trackResults
+                    print("\n== \(name): \(diarization.speakerCount) speakers, diarized in \(time), \(filled) gaps re-transcribed")
                     for segment in Transcriber.segments(from: results[name]!, diarization: diarization) {
                         print(String(format: "[%6.2f–%6.2f] S%@: %@", segment.start, segment.end, segment.speaker.map(String.init) ?? "?", segment.text))
                     }

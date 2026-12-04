@@ -61,20 +61,28 @@ final class MeetingPipeline {
             try await transcriber.load(.selected, progress: report)
 
             detail[id] = "Transcribing your mic…"
-            let micResults = hasMic ? try await transcriber.transcribeResults(micURL) : []
+            var micResults = hasMic ? try await transcriber.transcribeResults(micURL) : []
 
             detail[id] = "Transcribing system audio…"
-            let systemResults = hasSystem ? try await transcriber.transcribeResults(systemURL) : []
+            var systemResults = hasSystem ? try await transcriber.transcribeResults(systemURL) : []
 
             store.update(id) { $0.status = .processing(.diarizing) }
-            let hasSpeech = { (results: [TranscriptionResult]) in results.contains { !$0.segments.isEmpty } }
             var micDiarization: DiarizationResult?
             var systemDiarization: DiarizationResult?
             do {
                 try await identifier.load(progress: report)
                 detail[id] = "Telling voices apart…"
-                if hasSpeech(micResults) { micDiarization = try await identifier.diarize(micURL) }
-                if hasSpeech(systemResults) { systemDiarization = try await identifier.diarize(systemURL) }
+                // Diarize even when Whisper returned nothing: the speaker model may hear speech it missed.
+                if hasMic { micDiarization = try await identifier.diarize(micURL) }
+                if hasSystem { systemDiarization = try await identifier.diarize(systemURL) }
+
+                detail[id] = "Checking for missed speech…"
+                if let micDiarization {
+                    try await transcriber.fillGaps(in: &micResults, url: micURL, speech: micDiarization.speechSpans)
+                }
+                if let systemDiarization {
+                    try await transcriber.fillGaps(in: &systemResults, url: systemURL, speech: systemDiarization.speechSpans)
+                }
             } catch {
                 // Speaker labels are a bonus; keep the transcript even if they fail.
                 log.error("Speaker identification failed: \(error.localizedDescription)")

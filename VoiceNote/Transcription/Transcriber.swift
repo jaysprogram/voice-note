@@ -72,18 +72,90 @@ final class Transcriber {
     /// (with word timings) so speakers can be assigned word by word.
     func transcribeResults(_ url: URL) async throws -> [TranscriptionResult] {
         guard let whisper else { throw TranscriberError.notLoaded }
-        let options = DecodingOptions(
+        let results = try await whisper.transcribe(audioPath: url.path, decodeOptions: Self.options())
+        let duration = Self.duration(of: url)
+        for result in results {
+            result.segments = result.segments.compactMap { Self.reliable($0, audioDuration: duration) }
+            #if DEBUG
+            // VOICENOTE_SIMULATE_SKIP=15 mimics Whisper skipping the first 15 s, to test gap filling.
+            if let skip = ProcessInfo.processInfo.environment["VOICENOTE_SIMULATE_SKIP"].flatMap(Float.init) {
+                result.segments.removeAll { $0.start < skip }
+            }
+            #endif
+        }
+        return results
+    }
+
+    /// Whisper can skip a whole 30 s window it judges to be music or noise, and with its random
+    /// retries that happens on some runs and not others. `speech` (from the speaker model) says when
+    /// someone really was talking; any stretch of it Whisper left empty is transcribed again on its
+    /// own, with the no-speech check off since speech is already confirmed.
+    /// Returns how many gaps were filled.
+    @discardableResult
+    func fillGaps(in results: inout [TranscriptionResult], url: URL, speech: [(Double, Double)]) async throws -> Int {
+        guard let whisper else { throw TranscriberError.notLoaded }
+        let covered = results.flatMap(\.segments).map { (Double($0.start), Double($0.end)) }
+        let gaps = Self.untranscribedSpeech(speech, covered: covered)
+        let duration = Self.duration(of: url)
+
+        for (start, end) in gaps {
+            let from = max(0, start - 0.3), to = min(Double(duration), end + 0.3)
+            let samples = try AudioProcessor.loadAudioAsFloatArray(fromPath: url.path, startTime: from, endTime: to)
+            let options = Self.options(noSpeechThreshold: nil, chunking: to - from > 30 ? .vad : nil)
+            for result in try await whisper.transcribe(audioArray: samples, decodeOptions: options) {
+                result.segments = result.segments
+                    .map { Self.shifted($0, by: Float(from)) }
+                    .compactMap { Self.reliable($0, audioDuration: duration, speechConfirmed: true) }
+                results.append(result)
+            }
+            Self.log.info("Re-transcribed a \(end - start, format: .fixed(precision: 1)) s gap at \(start, format: .fixed(precision: 1)) s")
+        }
+        return gaps.count
+    }
+
+    /// Stretches of `speech` at least `minLength` long that no transcribed segment covers.
+    static func untranscribedSpeech(_ speech: [(Double, Double)], covered: [(Double, Double)], minLength: Double = 2) -> [(Double, Double)] {
+        // Brief pauses inside one turn shouldn't split a gap into pieces too short to transcribe.
+        let turns = SpeakerMatcher.merge(speech.map { ($0.0, $0.1 + 0.75) }).map { ($0.0, $0.1 - 0.75) }
+        let covered = SpeakerMatcher.merge(covered)
+        var gaps: [(Double, Double)] = []
+        for (start, end) in turns {
+            var cursor = start
+            for (coveredStart, coveredEnd) in covered where coveredEnd > cursor && coveredStart < end {
+                if coveredStart - cursor >= minLength { gaps.append((cursor, coveredStart)) }
+                cursor = max(cursor, coveredEnd)
+            }
+            if end - cursor >= minLength { gaps.append((cursor, end)) }
+        }
+        return gaps
+    }
+
+    private static func options(noSpeechThreshold: Float? = 0.6, chunking: ChunkingStrategy? = .vad) -> DecodingOptions {
+        DecodingOptions(
             task: .transcribe,
             skipSpecialTokens: true,
             wordTimestamps: true,
-            chunkingStrategy: .vad
+            noSpeechThreshold: noSpeechThreshold,
+            chunkingStrategy: chunking
         )
-        let results = try await whisper.transcribe(audioPath: url.path, decodeOptions: options)
-        let duration = (try? AVAudioFile(forReading: url)).map { Float($0.length) / Float($0.fileFormat.sampleRate) } ?? .infinity
-        for result in results {
-            result.segments = result.segments.compactMap { Self.reliable($0, audioDuration: duration) }
+    }
+
+    private static func duration(of url: URL) -> Float {
+        (try? AVAudioFile(forReading: url)).map { Float($0.length) / Float($0.fileFormat.sampleRate) } ?? .infinity
+    }
+
+    /// Moves a segment transcribed from a slice of audio back to its place in the full recording.
+    private static func shifted(_ segment: TranscriptionSegment, by offset: Float) -> TranscriptionSegment {
+        var segment = segment
+        segment.start += offset
+        segment.end += offset
+        segment.words = segment.words?.map { word in
+            var word = word
+            word.start += offset
+            word.end += offset
+            return word
         }
-        return results
+        return segment
     }
 
     func transcribe(_ url: URL) async throws -> [TranscriptSegment] {
@@ -119,12 +191,12 @@ final class Transcriber {
     // MARK: - Helpers
 
     /// Drops what Whisper itself flags as unreliable: likely silence with low confidence
-    /// (where it invents "Thank you." and friends), repetitive loops, and lines in the
-    /// padding past the end of the audio.
-    private static func reliable(_ segment: TranscriptionSegment, audioDuration: Float) -> TranscriptionSegment? {
+    /// (where it invents "Thank you." and friends; skipped when the speaker model confirmed
+    /// speech), repetitive loops, and lines in the padding past the end of the audio.
+    private static func reliable(_ segment: TranscriptionSegment, audioDuration: Float, speechConfirmed: Bool = false) -> TranscriptionSegment? {
         let wordCount = cleanText(segment.text).split(separator: " ").count
         let reason: String? =
-            segment.noSpeechProb > 0.6 && segment.avgLogprob < -1 ? "likely silence" :
+            !speechConfirmed && segment.noSpeechProb > 0.6 && segment.avgLogprob < -1 ? "likely silence" :
             segment.compressionRatio > 2.4 ? "repetitive" :
             segment.start >= audioDuration - 0.1 ? "past end of audio" :
             // Whisper's classic invented "you" stretched across a long quiet stretch.
@@ -152,6 +224,8 @@ final class Transcriber {
             // An annotation Whisper didn't close ("*Bangal").
             .replacingOccurrences(of: #"\*\S*"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            // Dialogue dash Whisper sometimes puts at the start of a line ("- Oh, true").
+            .replacingOccurrences(of: #"^\s*[-–—]\s+"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         for (open, close) in [("\"", "\""), ("“", "”")] where text.count > 2 && text.hasPrefix(open) && text.hasSuffix(close) {
