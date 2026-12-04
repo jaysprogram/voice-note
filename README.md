@@ -2,14 +2,14 @@
 
 A local, private meeting and lecture notetaker for macOS. It records your mic and system audio, transcribes the recording with speaker labels, and writes a summary with a small on-device model. Nothing leaves your Mac.
 
-> **Status:** work in progress. Recording, transcription and speaker identification work. AI summaries are next.
+> **Status:** work in progress. Recording, transcription, speaker identification and AI summaries work. Live transcription while recording is next.
 
 ## Features
 
 - **Three-pane layout** like chatgpt.com / claude.ai: recordings sidebar, summary + notes, and a chat-style transcript.
 - **Mic + system audio** recorded as separate tracks (`mic.caf`, `system.caf`). System audio uses a Core Audio process tap, so Zoom, Meet and Teams work without a virtual audio driver.
 - **Speakers told apart by voice.** On calls your mic is "Me" and each remote voice gets its own label; in person, every voice in the room does. Echo from your speakers is detected and removed.
-- **Your notes guide the summary**, as in Granola.
+- **AI summaries on-device.** Meeting, 1:1 and lecture templates; your notes are the outline, as in Granola. Runs Gemma 4 E4B with MLX (about 5 GB of memory at peak).
 - **Everything stays on-device.** Each meeting is a folder under `~/Library/Application Support/VoiceNote/Meetings/`.
 
 ## Roadmap
@@ -20,14 +20,16 @@ A local, private meeting and lecture notetaker for macOS. It records your mic an
 | 2 | Mic + system audio recording | ✅ |
 | 3 | Transcription with WhisperKit (large-v3-turbo) | ✅ |
 | 4 | Speaker identification with SpeakerKit (pyannote) | ✅ |
-| 5 | Summaries with MLX (Qwen3 4B) | 🚧 |
-| 6 | Live transcript while recording | |
+| 5 | Summaries with MLX (Gemma 4 E4B, Qwen3 4B option) | ✅ |
+| 6 | Live transcript while recording | 🚧 |
 | 7 | Onboarding, model manager, search, export | |
 
 ## Requirements
 
 - An Apple Silicon Mac with macOS 15 or later. The app is developed on an M-series MacBook with 16 GB of RAM.
 - Full **Xcode**, not just the Command Line Tools. The build uses Xcode's toolchain automatically.
+- Xcode's **Metal Toolchain** for MLX's GPU kernels: `xcodebuild -downloadComponent MetalToolchain`.
+- About 6 GB of disk for models (Whisper, speaker models and the summary model), downloaded on first use.
 
 ## Build and run
 
