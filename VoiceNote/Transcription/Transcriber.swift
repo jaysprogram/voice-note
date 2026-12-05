@@ -16,27 +16,19 @@ struct TranscriptSegment: Equatable {
 /// transcribes audio files into timestamped segments, and unloads to free memory for the summarizer.
 final class Transcriber {
     enum Model: String {
-        case base
         case small
         case largeV3Turbo = "large-v3-turbo"
 
         /// Folder suffix in the argmaxinc/whisperkit-coreml Hugging Face repo.
         var variant: String {
             switch self {
-            case .base: "openai_whisper-base"
-            case .small: "openai_whisper-small"
+            case .small: "small"
             case .largeV3Turbo: "large-v3-v20240930_turbo_632MB"
             }
         }
 
-        /// For the final transcript.
         static var selected: Model {
             UserDefaults.standard.string(forKey: "asrModel").flatMap(Model.init) ?? .largeV3Turbo
-        }
-
-        /// For the live transcript while recording, which runs the whole time.
-        static var live: Model {
-            UserDefaults.standard.string(forKey: "liveAsrModel").flatMap(Model.init) ?? .largeV3Turbo
         }
     }
 

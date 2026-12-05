@@ -26,10 +26,11 @@ A local, private meeting and lecture notetaker for macOS. It records your mic an
 
 ## Accuracy
 
-On a 95-minute Supreme Court argument with 12 speakers, scored against the official transcript:
-**5.8% word error rate** (4.9% not counting stutters the reference writes out) and **98.6% of words
-attributed to the right speaker**, processed in 5 minutes on a 16 GB MacBook. Details and how to
-reproduce: [Tools/Evaluation](Tools/Evaluation/README.md).
+On six Supreme Court arguments (about 9 hours, 11–12 speakers each), scored against the official
+transcripts: **5.6–6.4% word error rate** (5.8% on the 95-minute Crowther argument, 4.9% there not
+counting stutters the reference writes out) and **98.6% of words attributed to the right speaker**,
+about 2–3 minutes of processing per hour of audio on a 16 GB MacBook. Details and how to reproduce:
+[Tools/Evaluation](Tools/Evaluation/README.md).
 
 ## Requirements
 

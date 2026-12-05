@@ -38,7 +38,7 @@ final class LiveTranscriber {
     func start(onLine: @escaping @MainActor (Line) -> Void) {
         worker = Task { [transcriber, chunks, log] in
             do {
-                try await transcriber.load(.live) { _ in }
+                try await transcriber.load(.selected) { _ in }
             } catch {
                 log.error("Live transcription unavailable: \(error.localizedDescription)")
                 return
