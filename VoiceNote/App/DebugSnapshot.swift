@@ -1,11 +1,12 @@
 #if DEBUG
 import AppKit
+import SwiftUI
 
 /// Debug-only UI driver: `VoiceNote --snapshot <dir>` walks through the main screens
 /// and writes PNGs of the app's own window (no Screen Recording permission needed), then quits.
 @MainActor
 enum DebugSnapshot {
-    static func startIfRequested(store: MeetingStore, recorder: RecordingController) {
+    static func startIfRequested(store: MeetingStore, pipeline: MeetingPipeline, recorder: RecordingController, models: ModelManager) {
         let args = CommandLine.arguments
         guard let flag = args.firstIndex(of: "--snapshot"), args.indices.contains(flag + 1) else { return }
         let dir = URL(fileURLWithPath: args[flag + 1], isDirectory: true)
@@ -33,6 +34,27 @@ enum DebugSnapshot {
             }
 
             NSApp.appearance = NSAppearance(named: .aqua)
+            store.searchText = "base case"
+            store.selectedID = store.meetings.first { $0.title.contains("CS 101") }?.id
+            await snap("search-light")
+            store.searchText = ""
+
+            for (name, view, size) in [
+                ("onboarding-light", AnyView(OnboardingView()), NSSize(width: 560, height: 470)),
+                ("settings-general-light", AnyView(SettingsView()), NSSize(width: 540, height: 300)),
+                ("settings-models-light", AnyView(ModelSettings().frame(width: 540)), NSSize(width: 540, height: 640)),
+            ] {
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = NSHostingView(rootView: view
+                    .environment(store).environment(pipeline).environment(recorder).environment(models)
+                    .tint(Theme.accent))
+                window.orderFront(nil)
+                await wait(1)
+                capture(window.contentView, to: dir.appendingPathComponent("\(name).png"))
+                window.close()
+            }
+
             recorder.start(template: .meeting)
             await wait(2)
             await snap("recording-light")
@@ -53,8 +75,11 @@ enum DebugSnapshot {
 
     private static func capture(to url: URL) {
         // The content view's superview is the window frame view, so the toolbar is included.
-        guard let view = mainWindow?.contentView?.superview ?? mainWindow?.contentView,
-              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        capture(mainWindow?.contentView?.superview ?? mainWindow?.contentView, to: url)
+    }
+
+    private static func capture(_ view: NSView?, to url: URL) {
+        guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }

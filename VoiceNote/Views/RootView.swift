@@ -4,6 +4,7 @@ struct RootView: View {
     @Environment(MeetingStore.self) private var store
     @Environment(RecordingController.self) private var recorder
     @State private var showTranscript = true
+    @AppStorage("hasCompletedSetup") private var hasCompletedSetup = false
 
     var body: some View {
         @Bindable var recorder = recorder
@@ -27,6 +28,9 @@ struct RootView: View {
             RecordingBar()
         }
         .background(Theme.background)
+        .sheet(isPresented: Binding(get: { !hasCompletedSetup }, set: { if !$0 { hasCompletedSetup = true } })) {
+            OnboardingView()
+        }
         .alert("Couldn't start recording", isPresented: Binding(
             get: { recorder.errorMessage != nil },
             set: { if !$0 { recorder.errorMessage = nil } }

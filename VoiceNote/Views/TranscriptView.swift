@@ -69,6 +69,14 @@ struct TranscriptView: View {
                             withAnimation { proxy.scrollTo(playingID, anchor: .center) }
                         }
                     }
+                    // Searching jumps to the first line that matches.
+                    .task(id: store.searchQuery) {
+                        let query = store.searchQuery
+                        guard !query.isEmpty,
+                              let match = utterances.first(where: { $0.text.range(of: query, options: MeetingStore.searchOptions) != nil })
+                        else { return }
+                        proxy.scrollTo(match.id, anchor: .center)
+                    }
                 }
             } else {
                 emptyState(isLive: isLive)
@@ -181,7 +189,7 @@ private struct UtteranceRow: View {
         if speaker?.isMe == true {
             VStack(alignment: .trailing, spacing: 4) {
                 Timestamp(time: utterance.start, isPlaying: isPlaying, onPlay: onPlay)
-                Text(utterance.text)
+                Text(HighlightedText.attributed(utterance.text, matching: store.searchQuery))
                     .font(.system(size: 14))
                     .lineSpacing(2)
                     .foregroundStyle(utterance.isLive ? Theme.textSecondary : Theme.textPrimary)
@@ -205,7 +213,7 @@ private struct UtteranceRow: View {
                         SpeakerName(speaker: speaker, meetingID: meetingID)
                         Timestamp(time: utterance.start, isPlaying: isPlaying, onPlay: onPlay)
                     }
-                    Text(utterance.text)
+                    Text(HighlightedText.attributed(utterance.text, matching: store.searchQuery))
                         .font(.system(size: 14))
                         .lineSpacing(2)
                         .foregroundStyle(utterance.isLive ? Theme.textSecondary : Theme.textPrimary)

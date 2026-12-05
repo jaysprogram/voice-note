@@ -103,12 +103,20 @@ private struct SidebarMeetingRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 statusIcon
-                Text(meeting.title)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(meeting.title)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    if let snippet = store.searchSnippet(for: meeting) {
+                        Text(HighlightedText.attributed(snippet, matching: store.searchQuery))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(2)
+                    }
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)

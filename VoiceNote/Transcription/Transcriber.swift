@@ -30,7 +30,31 @@ final class Transcriber {
         static var selected: Model {
             UserDefaults.standard.string(forKey: "asrModel").flatMap(Model.init) ?? .largeV3Turbo
         }
+
+        var displayName: String {
+            switch self {
+            case .small: "Whisper small"
+            case .largeV3Turbo: "Whisper large-v3-turbo"
+            }
+        }
     }
+
+    /// The language people speak in recordings: a Whisper language code, or nil to detect it.
+    /// Defaults to the Mac's language when Whisper knows it, otherwise English.
+    static var language: String? {
+        let saved = UserDefaults.standard.string(forKey: "language") ?? defaultLanguage
+        return saved == "auto" ? nil : saved
+    }
+
+    static var defaultLanguage: String {
+        let code = Locale.current.language.languageCode?.identifier ?? "en"
+        return Constants.languageCodes.contains(code) ? code : "en"
+    }
+
+    /// Whisper's languages as (name, code), named in the Mac's language and sorted by name.
+    static let languages: [(name: String, code: String)] = Constants.languageCodes
+        .map { (name: Locale.current.localizedString(forLanguageCode: $0) ?? $0, code: $0) }
+        .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
 
     enum TranscriberError: LocalizedError {
         case notLoaded
@@ -52,7 +76,7 @@ final class Transcriber {
         if loadedModel == model, whisper != nil { return }
         await unload()
 
-        let folder = try await modelFolder(for: model, progress: progress)
+        let folder = try await Self.download(model, progress: progress)
         progress("Loading speech model…")
         let config = WhisperKitConfig(
             modelFolder: folder.path,
@@ -133,6 +157,8 @@ final class Transcriber {
     private static func options(noSpeechThreshold: Float? = 0.6, chunking: ChunkingStrategy? = .vad) -> DecodingOptions {
         DecodingOptions(
             task: .transcribe,
+            language: language,
+            detectLanguage: language == nil,
             skipSpecialTokens: true,
             wordTimestamps: true,
             noSpeechThreshold: noSpeechThreshold,
@@ -166,7 +192,7 @@ final class Transcriber {
     /// so they line up with the recording.
     func transcribe(samples: [Float], start: TimeInterval) async throws -> [TranscriptSegment] {
         guard let whisper else { throw TranscriberError.notLoaded }
-        let options = DecodingOptions(task: .transcribe, skipSpecialTokens: true, chunkingStrategy: nil)
+        let options = DecodingOptions(task: .transcribe, language: Self.language, detectLanguage: Self.language == nil, skipSpecialTokens: true, chunkingStrategy: nil)
         let results = try await whisper.transcribe(audioArray: samples, decodeOptions: options)
         let duration = Float(samples.count) / 16_000
         for result in results {
@@ -254,13 +280,23 @@ final class Transcriber {
         return text.contains(where: { $0.isLetter || $0.isNumber }) ? text : ""
     }
 
+    /// Where `model` is on disk, if it has been downloaded.
+    static func installedFolder(_ model: Model) -> URL? {
+        guard let saved = UserDefaults.standard.string(forKey: "whisperModelFolder.\(model.variant)"),
+              let contents = try? FileManager.default.contentsOfDirectory(atPath: saved), !contents.isEmpty else { return nil }
+        return URL(fileURLWithPath: saved, isDirectory: true)
+    }
+
+    /// Deletes a downloaded model; it downloads again the next time it's needed.
+    static func delete(_ model: Model) throws {
+        if let folder = installedFolder(model) { try FileManager.default.removeItem(at: folder) }
+        UserDefaults.standard.removeObject(forKey: "whisperModelFolder.\(model.variant)")
+    }
+
     /// Reuses a previous download when it's still on disk so transcription works offline.
-    private func modelFolder(for model: Model, progress: @escaping @Sendable (String) -> Void) async throws -> URL {
+    static func download(_ model: Model, progress: @escaping @Sendable (String) -> Void) async throws -> URL {
         let key = "whisperModelFolder.\(model.variant)"
-        if let saved = UserDefaults.standard.string(forKey: key),
-           let contents = try? FileManager.default.contentsOfDirectory(atPath: saved), !contents.isEmpty {
-            return URL(fileURLWithPath: saved, isDirectory: true)
-        }
+        if let folder = installedFolder(model) { return folder }
 
         progress("Downloading speech model…")
         let folder = try await WhisperKit.download(variant: model.variant, downloadBase: Self.modelsDirectory) { download in

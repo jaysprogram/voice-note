@@ -27,6 +27,24 @@ final class SpeakerIdentifier {
         kit = try await SpeakerKit(config)
     }
 
+    /// Where SpeakerKit keeps its models.
+    static let modelsFolder = Transcriber.modelsDirectory
+        .appendingPathComponent("models/argmaxinc/speakerkit-coreml", isDirectory: true)
+
+    static var isInstalled: Bool {
+        !((try? FileManager.default.contentsOfDirectory(atPath: modelsFolder.path)) ?? []).isEmpty
+    }
+
+    /// Downloads the models without loading them (first-run setup).
+    static func download() async throws {
+        let config = PyannoteConfig(downloadBase: Transcriber.modelsDirectory.path, download: true, load: false, verbose: false, logLevel: .error)
+        _ = try await SpeakerKit(config)
+    }
+
+    static func delete() throws {
+        if FileManager.default.fileExists(atPath: modelsFolder.path) { try FileManager.default.removeItem(at: modelsFolder) }
+    }
+
     func diarize(_ url: URL) async throws -> DiarizationResult {
         guard let kit else { throw SpeakerIdentifierError.notLoaded }
         let samples = try AudioProcessor.loadAudioAsFloatArray(fromPath: url.path)

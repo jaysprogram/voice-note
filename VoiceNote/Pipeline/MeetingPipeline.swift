@@ -19,7 +19,8 @@ final class MeetingPipeline {
     @ObservationIgnored private let summarizer = Summarizer()
     @ObservationIgnored private let log = Logger(subsystem: "VoiceNote", category: "MeetingPipeline")
     @ObservationIgnored private var queue: [Job] = []
-    @ObservationIgnored private var isRunning = false
+    /// True while a meeting is being transcribed or summarized (models are in use).
+    private(set) var isRunning = false
 
     private enum Job: Equatable {
         /// Transcribe, identify speakers, then summarize.

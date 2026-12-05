@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Center pane: a single reading column (like a chat thread) with the summary and your notes.
 struct MeetingDetailView: View {
@@ -51,7 +52,16 @@ struct MeetingDetailView: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Menu {
                         Button("Copy Summary") { copy(meeting.summary) }
+                        Button("Copy Action Items") {
+                            copy(MeetingExport.actionItems(in: meeting.summary).map { "- [ ] \($0)" }.joined(separator: "\n"))
+                        }
+                        .disabled(MeetingExport.actionItems(in: meeting.summary).isEmpty)
                         Button("Copy Transcript") { copy(transcriptText(meeting)) }
+                        Menu("Export") {
+                            ForEach(MeetingExport.Format.allCases) { format in
+                                Button("\(format.title)…") { export(meeting, as: format) }
+                            }
+                        }
                         Button("Show Audio in Finder") {
                             NSWorkspace.shared.activateFileViewerSelecting([store.folder(for: meetingID)])
                         }
@@ -174,6 +184,20 @@ struct MeetingDetailView: View {
             return "[\(utterance.start.clockString)] \(name): \(utterance.text)"
         }
         .joined(separator: "\n")
+    }
+
+    private func export(_ meeting: Meeting, as format: MeetingExport.Format) {
+        let panel = NSSavePanel()
+        let name = meeting.title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "\(name.isEmpty ? "Meeting" : name).\(format.fileExtension)"
+        panel.allowedContentTypes = [UTType(filenameExtension: format.fileExtension) ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try MeetingExport.document(meeting, format: format).write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 }
 

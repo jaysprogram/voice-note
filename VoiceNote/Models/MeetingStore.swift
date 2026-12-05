@@ -132,12 +132,10 @@ final class MeetingStore {
 
     /// Meetings matching the search, grouped like ChatGPT's sidebar (Today, Yesterday, …).
     var sections: [Section] {
-        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        let query = searchQuery
         let matches = query.isEmpty ? meetings : meetings.filter { meeting in
-            meeting.title.lowercased().contains(query)
-                || meeting.summary.lowercased().contains(query)
-                || meeting.notes.lowercased().contains(query)
-                || meeting.utterances.contains { $0.text.lowercased().contains(query) }
+            Self.contains(meeting.title, query) || Self.contains(meeting.summary, query)
+                || Self.contains(meeting.notes, query) || meeting.utterances.contains { Self.contains($0.text, query) }
         }
 
         var result: [Section] = []
@@ -150,6 +148,35 @@ final class MeetingStore {
             }
         }
         return result
+    }
+
+    var searchQuery: String { searchText.trimmingCharacters(in: .whitespaces) }
+
+    /// Where the search matched, when it wasn't the title: a short excerpt around the first
+    /// match in the summary, notes or transcript.
+    func searchSnippet(for meeting: Meeting) -> String? {
+        let query = searchQuery
+        guard !query.isEmpty, !Self.contains(meeting.title, query) else { return nil }
+        let texts = [meeting.summary, meeting.notes] + meeting.utterances.map(\.text)
+        for text in texts {
+            guard let range = text.range(of: query, options: Self.searchOptions) else { continue }
+            let start = text.index(range.lowerBound, offsetBy: -30, limitedBy: text.startIndex) ?? text.startIndex
+            let end = text.index(range.upperBound, offsetBy: 60, limitedBy: text.endIndex) ?? text.endIndex
+            // Flatten Markdown (headings, bullets, emphasis) into one line of plain text.
+            let excerpt = text[start..<end]
+                .replacingOccurrences(of: #"(?m)^\s*(#+|[-*•]|\d+\.|[-*] \[[ xX]\])\s+"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"[*_`]+"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            return (start > text.startIndex ? "…" : "") + excerpt + (end < text.endIndex ? "…" : "")
+        }
+        return nil
+    }
+
+    static let searchOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+
+    private static func contains(_ text: String, _ query: String) -> Bool {
+        text.range(of: query, options: searchOptions) != nil
     }
 
     private static func sectionTitle(for date: Date) -> String {

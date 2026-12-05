@@ -74,7 +74,7 @@ final class Summarizer {
         if loadedModel == model, container != nil { return }
         unload()
 
-        let folder = try await modelFolder(for: model, progress: progress)
+        let folder = try await Self.download(model, progress: progress)
         progress("Loading summary model…")
         container = try await LLMModelFactory.shared.loadContainer(from: folder, using: #huggingFaceTokenizerLoader())
         loadedModel = model
@@ -117,13 +117,30 @@ final class Summarizer {
         MLX.GPU.clearCache()
     }
 
-    /// Reuses a previous download when it's still on disk so summaries work offline.
-    private func modelFolder(for model: Model, progress: @escaping @Sendable (String) -> Void) async throws -> URL {
-        let key = "llmModelFolder.\(model.rawValue)"
-        if let saved = UserDefaults.standard.string(forKey: key),
-           FileManager.default.fileExists(atPath: URL(fileURLWithPath: saved).appendingPathComponent("config.json").path) {
-            return URL(fileURLWithPath: saved, isDirectory: true)
+    /// Where `model` is on disk, if it has been downloaded.
+    static func installedFolder(_ model: Model) -> URL? {
+        guard let saved = UserDefaults.standard.string(forKey: "llmModelFolder.\(model.rawValue)"),
+              FileManager.default.fileExists(atPath: URL(fileURLWithPath: saved).appendingPathComponent("config.json").path) else { return nil }
+        return URL(fileURLWithPath: saved, isDirectory: true)
+    }
+
+    /// The model's whole Hugging Face cache folder (the snapshot links into its blobs).
+    static func cacheFolder(_ model: Model) -> URL {
+        modelsDirectory.appendingPathComponent("models--" + model.rawValue.replacingOccurrences(of: "/", with: "--"), isDirectory: true)
+    }
+
+    /// Deletes a downloaded model; it downloads again the next time it's needed.
+    static func delete(_ model: Model) throws {
+        if FileManager.default.fileExists(atPath: cacheFolder(model).path) {
+            try FileManager.default.removeItem(at: cacheFolder(model))
         }
+        UserDefaults.standard.removeObject(forKey: "llmModelFolder.\(model.rawValue)")
+    }
+
+    /// Reuses a previous download when it's still on disk so summaries work offline.
+    static func download(_ model: Model, progress: @escaping @Sendable (String) -> Void) async throws -> URL {
+        let key = "llmModelFolder.\(model.rawValue)"
+        if let folder = installedFolder(model) { return folder }
 
         progress("Downloading summary model…")
         let hub = HubClient(cache: HubCache(cacheDirectory: Self.modelsDirectory))

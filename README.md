@@ -10,7 +10,8 @@ A local, private meeting and lecture notetaker for macOS. It records your mic an
 - **Mic + system audio** recorded as separate tracks (`mic.caf`, `system.caf`). System audio uses a Core Audio process tap, so Zoom, Meet and Teams work without a virtual audio driver.
 - **Speakers told apart by voice.** On calls your mic is "Me" and each remote voice gets its own label; in person, every voice in the room does. Echo from your speakers is detected and removed.
 - **AI summaries on-device.** Meeting, 1:1 and lecture templates; your notes are the outline, as in Granola. Runs Gemma 4 E4B with MLX (about 5 GB of memory at peak).
-- **Everything stays on-device.** Each meeting is a folder under `~/Library/Application Support/VoiceNote/Meetings/`.
+- **Search, export and names.** Search finds words in titles, notes, summaries and transcripts and jumps to them. Export a meeting as Markdown or text, or copy its action items. Names you type in the notes or give to speakers fix how the transcript spells them.
+- **Everything stays on-device.** Each meeting is a folder under `~/Library/Application Support/VoiceNote/Meetings/`. Settings → Models shows what's downloaded and lets you delete it.
 
 ## Roadmap
 
@@ -22,7 +23,7 @@ A local, private meeting and lecture notetaker for macOS. It records your mic an
 | 4 | Speaker identification with SpeakerKit (pyannote) | ✅ |
 | 5 | Summaries with MLX (Gemma 4 E4B, Qwen3 4B option) | ✅ |
 | 6 | Live transcript while recording | ✅ |
-| 7 | Onboarding, model manager, search, export | |
+| 7 | Setup, model manager, language, search, export, menu bar, release build | ✅ |
 
 ## Accuracy
 
@@ -43,10 +44,11 @@ about 2–3 minutes of processing per hour of audio on a 16 GB MacBook. Details 
 
 ```sh
 make run          # build, wrap into build/VoiceNote.app, and open it
-make release      # optimized build
+make test         # unit tests
+make install      # optimized build, copied to /Applications
 ```
 
-On first recording, macOS asks for **Microphone** and **System Audio Recording** access. If system audio comes out silent, enable VoiceNote under System Settings → Privacy & Security → Screen & System Audio Recording.
+On first launch, a short setup asks for **Microphone** and **System Audio Recording** access and offers to download the models (they otherwise download on first use). If system audio comes out silent, enable VoiceNote under System Settings → Privacy & Security → Screen & System Audio Recording.
 
 Run with `--demo` to see sample meetings without touching the mic:
 
