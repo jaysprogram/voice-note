@@ -34,17 +34,19 @@ final class LiveTranscriber {
         (chunks, continuation) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
     }
 
-    /// Loads the speech model and starts transcribing chunks as they arrive.
-    func start(onLine: @escaping @MainActor (Line) -> Void) {
+    /// Loads the speech model and starts transcribing chunks as they arrive. `hints` is asked
+    /// before each chunk, so names typed into the notes while recording help from then on.
+    func start(hints: @escaping @MainActor () -> String?, onLine: @escaping @MainActor (Line) -> Void) {
         worker = Task { [transcriber, chunks, log] in
             do {
-                try await transcriber.load(.selected) { _ in }
+                try await transcriber.load(.live) { _ in }
             } catch {
                 log.error("Live transcription unavailable: \(error.localizedDescription)")
                 return
             }
             for await (track, chunk) in chunks {
                 guard !Task.isCancelled else { break }
+                transcriber.useHints(await hints())
                 do {
                     for segment in try await transcriber.transcribe(samples: chunk.samples, start: chunk.start) {
                         await onLine(Line(track: track, segment: segment))

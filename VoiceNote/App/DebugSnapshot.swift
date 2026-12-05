@@ -221,7 +221,6 @@ enum DebugProcess {
             try! FileManager.default.copyItem(at: source, to: library.folder(for: id))
 
             let store = MeetingStore(library: library)
-            store.update(id) { $0.title = "New meeting" }
             let pipeline = MeetingPipeline(store: store)
             let clock = ContinuousClock()
             let start = clock.now
@@ -284,7 +283,13 @@ enum DebugLive {
             var start = clock.now
             var lags: [Double] = []
             var micLines: [TranscriptSegment] = [], systemLines: [TranscriptSegment] = []
-            live.start { line in
+            // The meeting's title and notes, as in a real recording.
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let meeting = (try? Data(contentsOf: folder.appendingPathComponent("meeting.json"))).flatMap { try? decoder.decode(Meeting.self, from: $0) }
+            let hints = meeting?.transcriptionHints
+            if let hints { print("Hints: \(hints)") }
+            live.start(hints: { hints }) { line in
                 if line.track == .mic { micLines.append(line.segment) } else { systemLines.append(line.segment) }
                 guard !fast else { return }
                 let now = (clock.now - start).components

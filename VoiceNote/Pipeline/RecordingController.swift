@@ -68,7 +68,9 @@ final class RecordingController {
                 }
                 liveMic = []
                 liveSystem = []
-                live.start { [weak self] line in self?.addLiveLine(line, to: id) }
+                live.start(hints: { [weak self] in self?.store.meeting(id)?.transcriptionHints }) { [weak self] line in
+                    self?.addLiveLine(line, to: id)
+                }
                 self.live = live
             }
             systemAudioWarning = audio.systemAudioError.map {

@@ -86,6 +86,7 @@ final class MeetingPipeline {
 
         do {
             try await transcriber.load(.selected, progress: report)
+            transcriber.useHints(store.meeting(id)?.transcriptionHints)
 
             detail[id] = "Transcribing your mic…"
             var micResults = hasMic ? try await transcriber.transcribeResults(micURL) : []

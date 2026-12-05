@@ -16,19 +16,27 @@ struct TranscriptSegment: Equatable {
 /// transcribes audio files into timestamped segments, and unloads to free memory for the summarizer.
 final class Transcriber {
     enum Model: String {
+        case base
         case small
         case largeV3Turbo = "large-v3-turbo"
 
         /// Folder suffix in the argmaxinc/whisperkit-coreml Hugging Face repo.
         var variant: String {
             switch self {
-            case .small: "small"
+            case .base: "openai_whisper-base"
+            case .small: "openai_whisper-small"
             case .largeV3Turbo: "large-v3-v20240930_turbo_632MB"
             }
         }
 
+        /// For the final transcript.
         static var selected: Model {
             UserDefaults.standard.string(forKey: "asrModel").flatMap(Model.init) ?? .largeV3Turbo
+        }
+
+        /// For the live transcript while recording, which runs the whole time.
+        static var live: Model {
+            UserDefaults.standard.string(forKey: "liveAsrModel").flatMap(Model.init) ?? .largeV3Turbo
         }
     }
 
@@ -46,6 +54,8 @@ final class Transcriber {
 
     private var whisper: WhisperKit?
     private var loadedModel: Model?
+    /// Words to expect, from `useHints`, given to Whisper as its prompt.
+    private var promptTokens: [Int]?
 
     /// Downloads (first time only) and loads `model`. `progress` gets short status lines.
     func load(_ model: Model, progress: @escaping @Sendable (String) -> Void) async throws {
@@ -68,11 +78,47 @@ final class Transcriber {
         loadedModel = model
     }
 
+    /// Names and terms Whisper should expect: the meeting title, the names given to speakers,
+    /// and the capitalized words, acronyms and numbers in the notes. Whisper spells unfamiliar
+    /// names by sound ("canon" for Cannon), and seeing the spelling in its prompt fixes most of that.
+    /// Written as a short, properly capitalized list rather than the raw notes, because Whisper
+    /// copies its prompt's style and lowercase shorthand would make the transcript lowercase too.
+    static func hints(title: String?, notes: String, names: [String]) -> String? {
+        var terms: [String] = []
+        var seen: Set<String> = []
+        var length = 0
+        func add(_ term: String) {
+            // Whisper keeps at most 223 prompt tokens; about 600 characters stays well inside that.
+            guard term.count > 1, length + term.count < 600, seen.insert(term.lowercased()).inserted else { return }
+            terms.append(term)
+            length += term.count + 2
+        }
+        names.forEach(add)
+        let words = notes.split { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" && $0 != "-" }
+        for word in words {
+            let word = String(word).trimmingCharacters(in: CharacterSet(charactersIn: "'’-"))
+            if word.contains(where: { $0.isUppercase || $0.isNumber }) { add(word) }
+        }
+
+        let title = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let parts = [title, terms.joined(separator: ", ")].filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
+    }
+
+    /// Gives Whisper `hints` (see `hints(title:notes:names:)`) for everything transcribed next.
+    func useHints(_ hints: String?) {
+        guard let tokenizer = whisper?.tokenizer, let hints else {
+            promptTokens = nil
+            return
+        }
+        promptTokens = tokenizer.encode(text: " " + hints).filter { $0 < tokenizer.specialTokens.specialTokenBegin }
+    }
+
     /// WhisperKit's results with unreliable segments already removed. Kept in this form
     /// (with word timings) so speakers can be assigned word by word.
     func transcribeResults(_ url: URL) async throws -> [TranscriptionResult] {
         guard let whisper else { throw TranscriberError.notLoaded }
-        let results = try await whisper.transcribe(audioPath: url.path, decodeOptions: Self.options())
+        let results = try await whisper.transcribe(audioPath: url.path, decodeOptions: options())
         let duration = Self.duration(of: url)
         for result in results {
             result.segments = result.segments.compactMap { Self.reliable($0, audioDuration: duration) }
@@ -101,7 +147,7 @@ final class Transcriber {
         for (start, end) in gaps {
             let from = max(0, start - 0.3), to = min(Double(duration), end + 0.3)
             let samples = try AudioProcessor.loadAudioAsFloatArray(fromPath: url.path, startTime: from, endTime: to)
-            let options = Self.options(noSpeechThreshold: nil, chunking: to - from > 30 ? .vad : nil)
+            let options = options(noSpeechThreshold: nil, chunking: to - from > 30 ? .vad : nil)
             for result in try await whisper.transcribe(audioArray: samples, decodeOptions: options) {
                 result.segments = result.segments
                     .map { Self.shifted($0, by: Float(from)) }
@@ -130,11 +176,12 @@ final class Transcriber {
         return gaps
     }
 
-    private static func options(noSpeechThreshold: Float? = 0.6, chunking: ChunkingStrategy? = .vad) -> DecodingOptions {
+    private func options(noSpeechThreshold: Float? = 0.6, chunking: ChunkingStrategy? = .vad) -> DecodingOptions {
         DecodingOptions(
             task: .transcribe,
             skipSpecialTokens: true,
             wordTimestamps: true,
+            promptTokens: promptTokens,
             noSpeechThreshold: noSpeechThreshold,
             chunkingStrategy: chunking
         )
@@ -166,7 +213,7 @@ final class Transcriber {
     /// so they line up with the recording.
     func transcribe(samples: [Float], start: TimeInterval) async throws -> [TranscriptSegment] {
         guard let whisper else { throw TranscriberError.notLoaded }
-        let options = DecodingOptions(task: .transcribe, skipSpecialTokens: true, chunkingStrategy: nil)
+        let options = DecodingOptions(task: .transcribe, skipSpecialTokens: true, promptTokens: promptTokens, chunkingStrategy: nil)
         let results = try await whisper.transcribe(audioArray: samples, decodeOptions: options)
         let duration = Float(samples.count) / 16_000
         for result in results {
@@ -181,6 +228,7 @@ final class Transcriber {
         await whisper?.unloadModels()
         whisper = nil
         loadedModel = nil
+        promptTokens = nil
     }
 
     /// Turns WhisperKit results into display segments. With a diarization, each Whisper segment is

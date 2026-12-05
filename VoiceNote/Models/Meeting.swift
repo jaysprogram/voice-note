@@ -134,6 +134,14 @@ struct Meeting: Identifiable, Codable, Hashable {
         MeetingTemplate.allCases.contains { title == "New \($0.title.lowercased())" }
     }
 
+    /// Names and terms for the speech model to expect (see `Transcriber.hints`).
+    var transcriptionHints: String? {
+        let names = speakers
+            .filter { !$0.isMe && $0.name != "Others" && $0.name.wholeMatch(of: #/Speaker \d+/#) == nil }
+            .map(\.name)
+        return Transcriber.hints(title: hasDefaultTitle ? nil : title, notes: notes, names: names)
+    }
+
     /// First prose line of the summary, for previews.
     var preview: String {
         summary
