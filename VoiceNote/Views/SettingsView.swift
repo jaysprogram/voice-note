@@ -15,6 +15,7 @@ struct SettingsView: View {
 private struct GeneralSettings: View {
     @AppStorage("defaultTemplate") private var template: MeetingTemplate = .meeting
     @AppStorage("language") private var language = Transcriber.defaultLanguage
+    @AppStorage(RecordingOverlayController.enabledKey) private var showOverlay = true
 
     var body: some View {
         Form {
@@ -22,6 +23,7 @@ private struct GeneralSettings: View {
                 Picker("Default template", selection: $template) {
                     ForEach(MeetingTemplate.allCases) { Text($0.title).tag($0) }
                 }
+                Toggle("Show a recording indicator on the screen edge", isOn: $showOverlay)
                 Picker("Spoken language", selection: $language) {
                     Text("Detect automatically").tag("auto")
                     Divider()

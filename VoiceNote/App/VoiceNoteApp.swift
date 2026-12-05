@@ -6,6 +6,7 @@ struct VoiceNoteApp: App {
     @State private var pipeline: MeetingPipeline
     @State private var recorder: RecordingController
     @State private var models: ModelManager
+    @State private var overlay: RecordingOverlayController?
 
     init() {
         // --demo shows sample meetings, keeps everything in memory and never touches the mic.
@@ -23,6 +24,8 @@ struct VoiceNoteApp: App {
         _recorder = State(initialValue: recorder)
         let models = ModelManager()
         _models = State(initialValue: models)
+        let overlayCheck = arguments.contains("--overlay-check")
+        _overlay = State(initialValue: demo && !overlayCheck ? nil : RecordingOverlayController(recorder: recorder, store: store))
         #if DEBUG
         DebugSnapshot.startIfRequested(store: store, pipeline: pipeline, recorder: recorder, models: models)
         DebugTranscribe.startIfRequested()
@@ -30,6 +33,7 @@ struct VoiceNoteApp: App {
         DebugProcess.startIfRequested()
         DebugLive.startIfRequested()
         DebugCorrectNames.startIfRequested()
+        DebugOverlayCheck.startIfRequested(recorder: recorder)
         #endif
     }
 
@@ -57,13 +61,7 @@ struct VoiceNoteApp: App {
                 .environment(store)
                 .environment(recorder)
         } label: {
-            // While recording, the menu bar shows the time so it's clear the mic is on.
-            if recorder.isActive {
-                Text("\(Image(systemName: recorder.state == .paused ? "pause.circle" : "record.circle")) \(recorder.elapsed.clockString)")
-                    .monospacedDigit()
-            } else {
-                Image(systemName: "waveform")
-            }
+            MenuBarLabel(recorder: recorder)
         }
 
         Settings {
@@ -97,8 +95,6 @@ private struct RecordingCommands: View {
 private struct MenuBarContent: View {
     @Environment(MeetingStore.self) private var store
     @Environment(RecordingController.self) private var recorder
-    @Environment(\.openWindow) private var openWindow
-
     var body: some View {
         if recorder.isActive {
             Text("\(recorder.state == .paused ? "Paused" : "Recording") · \(recorder.elapsed.clockString)")
@@ -123,11 +119,47 @@ private struct MenuBarContent: View {
             .keyboardShortcut("q")
     }
 
-    /// Brings the main window forward (opening it if it was closed), optionally on a meeting.
     private func show(_ id: Meeting.ID?) {
+        AppWindows.show(meeting: id, in: store)
+    }
+}
+
+/// While recording, the menu bar shows the time so it's clear the mic is on. Being always on
+/// screen, it's also where the "open the main window" action is picked up for `AppWindows`.
+private struct MenuBarLabel: View {
+    let recorder: RecordingController
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Group {
+            if recorder.isActive {
+                Text("\(Image(systemName: recorder.state == .paused ? "pause.circle" : "record.circle")) \(recorder.elapsed.clockString)")
+                    .monospacedDigit()
+            } else {
+                Image(systemName: "waveform")
+            }
+        }
+        .onAppear { AppWindows.openMainWindow = { openWindow(id: "main") } }
+    }
+}
+
+/// Brings the main window forward, used by the menu bar and the recording overlay.
+@MainActor
+enum AppWindows {
+    /// Opens a new main window; set by `MenuBarLabel`, since only SwiftUI views can open scenes.
+    static var openMainWindow: (() -> Void)?
+
+    /// Shows the main window (reopening it if it was closed), optionally on a meeting.
+    static func show(meeting id: Meeting.ID?, in store: MeetingStore) {
         if let id { store.selectedID = id }
-        if !NSApp.windows.contains(where: { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible }) {
-            openWindow(id: "main")
+        let main = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
+        if let main, main.isVisible || main.isMiniaturized {
+            main.deminiaturize(nil)
+            main.makeKeyAndOrderFront(nil)
+        } else if let openMainWindow {
+            openMainWindow()
+        } else {
+            main?.makeKeyAndOrderFront(nil)
         }
         NSApp.activate()
     }

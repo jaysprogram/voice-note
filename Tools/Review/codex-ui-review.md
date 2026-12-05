@@ -78,20 +78,30 @@ A private, fully on-device meeting and lecture notetaker, like Granola:
      (speaker labels, accuracy) and the summary (accuracy, usefulness, formatting).
    - Afterwards try **Transcribe Again**, **Regenerate**, and finally **Delete Recording** on
      this meeting.
-7. **Menu bar icon:**
+7. **Screen-edge recording pill.** While recording, switch to another app: a pill with VoiceNote's
+   green icon, a red dot and the timer should appear on the right edge of the screen.
+   - Check it stays on top of a full-screen app and when switching Spaces.
+   - Check it hides when VoiceNote comes to the front, and stays up after ⌘H.
+   - Hover over it: a meter, **Pause/Resume** and **Stop** should slide out. Try them.
+   - Click the icon: VoiceNote should open on that meeting, including after closing its window
+     with ⌘W.
+   - Drag it up and down the edge, then start a new recording: it should come back at the same
+     height.
+   - Turn it off in Settings → General.
+8. **Menu bar icon:**
    - The menu items while idle and while recording, including the time shown in the menu bar.
    - **Show "…"** and **Open VoiceNote**, including after closing the main window with ⌘W.
    - Record from the menu bar too.
-8. **Settings** (gear, or ⌘,):
+9. **Settings** (gear, or ⌘,):
    - **General:** default template and spoken language. Set them back afterwards.
    - **Models:** the two pickers, the list with sizes and "In use" badges, and the delete
      confirmation (**Cancel only**).
    - Is it clear what each thing means?
-9. **Window and appearance:**
+10. **Window and appearance:**
    - Resize from very narrow to full screen, and collapse and expand the sidebar.
    - Switch the Mac to **Dark** appearance (System Settings → Appearance), look at every screen
      above, then switch back.
-10. **Anything else you find:** keyboard navigation, VoiceOver labels on icon-only buttons, text
+11. **Anything else you find:** keyboard navigation, VoiceOver labels on icon-only buttons, text
     that gets cut off, slow or frozen moments, crashes.
 
 ## The report (`review/report.md`)

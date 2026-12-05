@@ -68,6 +68,27 @@ enum DebugSnapshot {
             await snap("paused-light")
             recorder.togglePause()
 
+            // The screen-edge recording pill, collapsed and expanded, in both appearances.
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                for expanded in [false, true] {
+                    let state = OverlayState()
+                    state.isExpanded = expanded
+                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 70), styleMask: [.titled], backing: .buffered, defer: false)
+                    window.isReleasedWhenClosed = false
+                    window.contentView = NSHostingView(rootView: RecordingPill(recorder: recorder, state: state)
+                        .padding(16)
+                        .frame(width: 300, height: 70, alignment: .trailing)
+                        .background(Theme.background))
+                    window.orderFront(nil)
+                    await wait(1.2)
+                    let name = "overlay-\(expanded ? "expanded" : "collapsed")-\(appearance == .aqua ? "light" : "dark")"
+                    capture(window.contentView, to: dir.appendingPathComponent("\(name).png"))
+                    window.close()
+                }
+            }
+            NSApp.appearance = NSAppearance(named: .aqua)
+
             recorder.stop()
             await wait(0.5)
             await snap("processing-light")
@@ -407,6 +428,57 @@ enum DebugCorrectNames {
             print("FAILED: \(error)")
         }
         exit(0)
+    }
+}
+#endif
+
+#if DEBUG
+/// Debug-only: `VoiceNote --demo --overlay-check` starts a simulated recording, hides the app (as
+/// if another app came forward), reports where the recording pill is, brings the app back and
+/// checks the pill hides again.
+@MainActor
+enum DebugOverlayCheck {
+    static func startIfRequested(recorder: RecordingController) {
+        guard CommandLine.arguments.contains("--overlay-check") else { return }
+        Task { @MainActor in
+            func pill() -> NSWindow? { NSApp.windows.first { $0 is NSPanel && $0.level == .statusBar } }
+            try? await Task.sleep(for: .seconds(1.5))
+            recorder.start(template: .meeting)
+            try? await Task.sleep(for: .seconds(1))
+            func report(_ label: String) {
+                if let pill = pill(), let screen = pill.screen {
+                    print("\(label): pill visible=\(pill.isVisible) alpha=\(pill.alphaValue) frame=\(pill.frame) rightGap=\(screen.visibleFrame.maxX - pill.frame.maxX) allSpaces=\(pill.collectionBehavior.contains(.canJoinAllSpaces))")
+                } else {
+                    print("\(label): no pill")
+                }
+            }
+            // Another app comes forward.
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+            try? await Task.sleep(for: .seconds(1.5))
+            report("Finder in front")
+            NSApp.activate()
+            try? await Task.sleep(for: .seconds(1.5))
+            print("VoiceNote in front (isActive=\(NSApp.isActive)): pill visible=\(pill()?.isVisible ?? false) alpha=\(pill()?.alphaValue ?? -1)")
+            // VoiceNote hidden with ⌘H.
+            NSApp.hide(nil)
+            try? await Task.sleep(for: .seconds(1.5))
+            report("VoiceNote hidden")
+            NSApp.unhide(nil)
+            NSApp.activate()
+            try? await Task.sleep(for: .seconds(1.5))
+            print("VoiceNote back (isActive=\(NSApp.isActive)): pill visible=\(pill()?.isVisible ?? false) alpha=\(pill()?.alphaValue ?? -1)")
+            // Turning the setting off hides it; turning it back on shows it again.
+            UserDefaults.standard.set(false, forKey: RecordingOverlayController.enabledKey)
+            try? await Task.sleep(for: .seconds(1))
+            print("Setting off: pill visible=\(pill()?.isVisible ?? false)")
+            UserDefaults.standard.removeObject(forKey: RecordingOverlayController.enabledKey)
+            try? await Task.sleep(for: .seconds(1))
+            print("Setting on: pill visible=\(pill()?.isVisible ?? false)")
+            recorder.stop()
+            try? await Task.sleep(for: .seconds(1))
+            print("Recording stopped: pill visible=\(pill()?.isVisible ?? false)")
+            exit(0)
+        }
     }
 }
 #endif
