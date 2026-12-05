@@ -2,7 +2,7 @@
 
 A local, private meeting and lecture notetaker for macOS. It records your mic and system audio, transcribes the recording with speaker labels, and writes a summary with a small on-device model. Nothing leaves your Mac.
 
-> **Status:** work in progress. Recording, transcription, speaker identification and AI summaries work. Live transcription while recording is next.
+> **Status:** work in progress. Recording, live and final transcription, speaker identification and AI summaries work. Polish (onboarding, model manager, search, export) is next.
 
 ## Features
 
@@ -21,8 +21,15 @@ A local, private meeting and lecture notetaker for macOS. It records your mic an
 | 3 | Transcription with WhisperKit (large-v3-turbo) | ✅ |
 | 4 | Speaker identification with SpeakerKit (pyannote) | ✅ |
 | 5 | Summaries with MLX (Gemma 4 E4B, Qwen3 4B option) | ✅ |
-| 6 | Live transcript while recording | 🚧 |
+| 6 | Live transcript while recording | ✅ |
 | 7 | Onboarding, model manager, search, export | |
+
+## Accuracy
+
+On a 95-minute Supreme Court argument with 12 speakers, scored against the official transcript:
+**5.8% word error rate** (4.9% not counting stutters the reference writes out) and **98.6% of words
+attributed to the right speaker**, processed in 5 minutes on a 16 GB MacBook. Details and how to
+reproduce: [Tools/Evaluation](Tools/Evaluation/README.md).
 
 ## Requirements
 
