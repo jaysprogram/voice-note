@@ -9,6 +9,7 @@ struct MeetingDetailView: View {
     @Environment(MeetingStore.self) private var store
     @Environment(MeetingPipeline.self) private var pipeline
     @State private var editingSummary = false
+    @State private var confirmingDelete = false
 
     var body: some View {
         if let meeting = store.meeting(meetingID) {
@@ -62,13 +63,11 @@ struct MeetingDetailView: View {
                                 Button("\(format.title)…") { export(meeting, as: format) }
                             }
                         }
-                        Button("Show Audio in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([store.folder(for: meetingID)])
-                        }
+                        Button("Show Audio in Finder") { showAudio() }
                         Button("Transcribe Again") { pipeline.process(meetingID) }
                             .disabled(meeting.status == .recording || meeting.status.isProcessing)
                         Divider()
-                        Button("Delete Recording", role: .destructive) { store.delete(meetingID) }
+                        Button("Delete Recording…", role: .destructive) { confirmingDelete = true }
                             .disabled(meeting.status == .recording)
                     } label: {
                         Label("More", systemImage: "ellipsis.circle")
@@ -80,6 +79,11 @@ struct MeetingDetailView: View {
                     .help("Show or hide the transcript")
                 }
             }
+            .confirmationDialog("Delete “\(meeting.title)”?", isPresented: $confirmingDelete) {
+                Button("Move to Trash", role: .destructive) { store.delete(meetingID) }
+            } message: {
+                Text("The recording, transcript and summary move to the Trash.")
+            }
         }
     }
 
@@ -90,38 +94,52 @@ struct MeetingDetailView: View {
                 .font(Theme.serif(30))
                 .foregroundStyle(Theme.textPrimary)
 
-            HStack(spacing: 8) {
-                Menu {
-                    ForEach(MeetingTemplate.allCases) { option in
-                        Button { store.update(meetingID) { $0.template = option } } label: {
-                            Label(option.title, systemImage: option.icon)
-                        }
-                    }
-                } label: {
-                    Label(meeting.template.title, systemImage: meeting.template.icon)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    templateMenu(meeting)
+                    metadata(meeting)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.textSecondary)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .overlay(Capsule().strokeBorder(Theme.border))
-                .fixedSize()
-
-                Group {
-                    Text(meeting.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
-                    Text("·")
-                    Text(meeting.duration.durationString)
-                    if meeting.speakers.count > 1 {
-                        Text("·")
-                        Text("\(meeting.speakers.count) speakers")
-                    }
+                VStack(alignment: .leading, spacing: 8) {
+                    templateMenu(meeting)
+                    metadata(meeting)
                 }
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.textTertiary)
             }
         }
+    }
+
+    private func templateMenu(_ meeting: Meeting) -> some View {
+        Menu {
+            ForEach(MeetingTemplate.allCases) { option in
+                Button { store.update(meetingID) { $0.template = option } } label: {
+                    Label(option.title, systemImage: option.icon)
+                }
+            }
+        } label: {
+            Label(meeting.template.title, systemImage: meeting.template.icon)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(Theme.textSecondary)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .overlay(Capsule().strokeBorder(Theme.border))
+        .fixedSize()
+    }
+
+    private func metadata(_ meeting: Meeting) -> some View {
+        HStack(spacing: 8) {
+            Text(meeting.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
+            Text("·")
+            Text(meeting.duration.durationString)
+            if meeting.speakers.count > 1 {
+                Text("·")
+                Text("\(meeting.speakers.count) speakers")
+            }
+        }
+        .font(.system(size: 12.5))
+        .foregroundStyle(Theme.textTertiary)
+        .fixedSize()
     }
 
     private func summarySection(isWriting: Bool) -> some View {
@@ -158,6 +176,14 @@ struct MeetingDetailView: View {
                     .padding(12)
                     .frame(minHeight: 320)
                     .composerCard(cornerRadius: 16, shadow: false)
+            } else if store.meeting(meetingID)?.summary.isEmpty == true && !isWriting {
+                HStack(spacing: 12) {
+                    Text("No summary yet.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.textSecondary)
+                    Button("Write Summary") { pipeline.regenerateSummary(meetingID) }
+                        .disabled(store.meeting(meetingID)?.utterances.isEmpty ?? true)
+                }
             } else {
                 MarkdownView(text: store.binding(meetingID, \.summary, default: ""))
             }
@@ -184,6 +210,15 @@ struct MeetingDetailView: View {
             return "[\(utterance.start.clockString)] \(name): \(utterance.text)"
         }
         .joined(separator: "\n")
+    }
+
+    /// Opens the meeting's folder in Finder with the audio files selected.
+    private func showAudio() {
+        let folder = store.folder(for: meetingID)
+        let audio = [AudioRecorder.micFile, AudioRecorder.systemFile]
+            .map { folder.appendingPathComponent($0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        NSWorkspace.shared.activateFileViewerSelecting(audio.isEmpty ? [folder] : audio)
     }
 
     private func export(_ meeting: Meeting, as format: MeetingExport.Format) {
@@ -310,5 +345,6 @@ struct IconButton: View {
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(help)
     }
 }

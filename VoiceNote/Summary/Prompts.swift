@@ -9,6 +9,7 @@ enum Prompts {
         Rules:
         - Start with one title line: `# <title>`, at most 6 words, specific to this conversation.
         - Use only what is in the transcript and the user's notes. Never invent names, numbers, dates or decisions.
+        - Keep certainty and tense as spoken: something someone will do is a plan, not a result. Never write that something is done, confirmed, booked or approved unless the transcript says so.
         - The person who recorded this is "Me". Keep speaker names exactly as written in the transcript.
         - Write tight bullets, not paragraphs. Bold the few words that matter most in a bullet.
         - If the user wrote notes, treat them as the outline of what matters: cover every note, adding detail from the transcript.
@@ -26,6 +27,7 @@ enum Prompts {
             2–3 sentences: what this meeting was about and the outcome.
             ## Key points
             ## Decisions
+            Only what the group settled or agreed on. Tasks someone will do belong in Action items, not here.
             ## Action items
             Each as `- [ ] **Owner**: task (due date if one was mentioned)`.
             ## Open questions

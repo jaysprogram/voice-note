@@ -55,9 +55,18 @@ enum DebugSnapshot {
                 window.close()
             }
 
+            // Narrow window: the meeting header should wrap whole pieces, not split words.
+            store.selectedID = store.meetings.first?.id
+            mainWindow?.setContentSize(NSSize(width: 820, height: 760))
+            await snap("narrow-light")
+            mainWindow?.setContentSize(NSSize(width: 1360, height: 860))
+
             recorder.start(template: .meeting)
             await wait(2)
             await snap("recording-light")
+            recorder.togglePause()
+            await snap("paused-light")
+            recorder.togglePause()
 
             recorder.stop()
             await wait(0.5)
@@ -123,8 +132,17 @@ enum DebugTranscribe {
                     let time = try await clock.measure { diarization = try await identifier.diarize(url) }
                     diarizations[name] = diarization
                     let filled = try await transcriber.fillGaps(in: &trackResults, url: url, speech: diarization.speechSpans)
+                    let unheard = Transcriber.dropUnheard(trackResults, speech: diarization.speechSpans)
+                    if unheard > 0 { print("Dropped \(unheard) short lines with no speech under them") }
                     results[name] = trackResults
                     print("\n== \(name): \(diarization.speakerCount) speakers, diarized in \(time), \(filled) gaps re-transcribed")
+                    // Voiceprint distances between this track's speakers, and how long each spoke.
+                    let centroids = diarization.speakerCentroidEmbeddings.sorted { $0.key < $1.key }
+                    for (a, ea) in centroids {
+                        let seconds = diarization.segments.filter { $0.speaker.speakerId == a }.reduce(Float(0)) { $0 + $1.endTime - $1.startTime }
+                        let distances = centroids.filter { $0.key != a }.map { String(format: "S%d %.3f", $0.key, SpeakerMatcher.cosineDistance(ea, $0.value)) }
+                        print(String(format: "  S%d (%.0f s): ", a, seconds) + distances.joined(separator: ", "))
+                    }
                     for segment in Transcriber.segments(from: results[name]!, diarization: diarization) {
                         print(String(format: "[%6.2f–%6.2f] S%@: %@", segment.start, segment.end, segment.speaker.map(String.init) ?? "?", segment.text))
                     }

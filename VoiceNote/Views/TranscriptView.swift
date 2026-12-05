@@ -15,20 +15,21 @@ struct TranscriptView: View {
         let isLive = meeting?.status == .recording
         let playingID = player.isPlaying ? currentUtteranceID(in: utterances) : nil
         let isRecordingThis = isLive && recorder.meetingID == meetingID
-        let othersTyping = isRecordingThis && recorder.systemSpeaking
-        let meTyping = isRecordingThis && recorder.micSpeaking
+        let isPaused = isRecordingThis && recorder.state == .paused
+        let othersTyping = isRecordingThis && !isPaused && recorder.systemSpeaking
+        let meTyping = isRecordingThis && !isPaused && recorder.micSpeaking
 
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("Transcript")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
-                if isLive { LiveBadge() }
+                if isLive { LiveBadge(isPaused: isPaused) }
                 Spacer()
                 if player.isLoaded {
                     PlaybackControl(player: player)
                 } else if !utterances.isEmpty {
-                    Text("\(utterances.count) lines")
+                    Text(utterances.count == 1 ? "1 line" : "\(utterances.count) lines")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textTertiary)
                 }
@@ -79,12 +80,12 @@ struct TranscriptView: View {
                     }
                 }
             } else {
-                emptyState(isLive: isLive)
+                emptyState(isLive: isLive, isPaused: isPaused)
             }
         }
         .background(Theme.background)
         // Audio files are still being written while recording; load once the meeting is finished.
-        .task(id: meeting?.status == .ready) {
+        .task(id: "\(meetingID) \(meeting?.status == .ready)") {
             if meeting?.status == .ready {
                 await player.load(folder: store.folder(for: meetingID))
             }
@@ -99,13 +100,13 @@ struct TranscriptView: View {
         utterances.last { $0.start <= player.currentTime + 0.05 }?.id
     }
 
-    private func emptyState(isLive: Bool) -> some View {
+    private func emptyState(isLive: Bool, isPaused: Bool) -> some View {
         VStack(spacing: 10) {
-            Image(systemName: isLive ? "waveform" : "text.bubble")
+            Image(systemName: isPaused ? "pause.circle" : isLive ? "waveform" : "text.bubble")
                 .font(.system(size: 26))
                 .foregroundStyle(Theme.textTertiary)
-                .symbolEffect(.variableColor.iterative, isActive: isLive)
-            Text(isLive ? "Listening…" : "No transcript yet")
+                .symbolEffect(.variableColor.iterative, isActive: isLive && !isPaused)
+            Text(isPaused ? "Paused" : isLive ? "Listening…" : "No transcript yet")
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.textSecondary)
         }
@@ -193,18 +194,13 @@ private struct UtteranceRow: View {
                     .font(.system(size: 14))
                     .lineSpacing(2)
                     .foregroundStyle(utterance.isLive ? Theme.textSecondary : Theme.textPrimary)
-                    .textSelection(.enabled)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(isPlaying ? Theme.accent.opacity(0.14) : Theme.bubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .padding(.leading, 40)
             .frame(maxWidth: .infinity, alignment: .trailing)
-            .contextMenu {
-                if let speaker {
-                    Button("This isn't me") { store.setIsMe(speaker.id, false, in: meetingID) }
-                }
-            }
+            .contextMenu { lineMenu }
         } else {
             HStack(alignment: .top, spacing: 10) {
                 Avatar(speaker: speaker)
@@ -217,7 +213,6 @@ private struct UtteranceRow: View {
                         .font(.system(size: 14))
                         .lineSpacing(2)
                         .foregroundStyle(utterance.isLive ? Theme.textSecondary : Theme.textPrimary)
-                        .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -226,6 +221,29 @@ private struct UtteranceRow: View {
             .padding(.trailing, 16)
             .background(isPlaying ? Theme.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.leading, -6)
+            .contentShape(Rectangle())
+            .contextMenu { lineMenu }
+        }
+    }
+
+    /// Right-click anywhere on a line. (Text selection is off in the transcript so this menu,
+    /// not the text menu, is what appears; Copy covers what selection was for.)
+    @ViewBuilder
+    private var lineMenu: some View {
+        Button("Copy") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(utterance.text, forType: .string)
+        }
+        if let onPlay {
+            Button("Play from Here", action: onPlay)
+        }
+        if let speaker {
+            Divider()
+            if speaker.isMe {
+                Button("This Isn't Me") { store.setIsMe(speaker.id, false, in: meetingID) }
+            } else {
+                Button("This Is Me") { store.setIsMe(speaker.id, true, in: meetingID) }
+            }
         }
     }
 }
@@ -296,6 +314,11 @@ private struct SpeakerName: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 200)
                     .onSubmit(save)
+                Text("Same person as another speaker? Use their name to merge them.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textTertiary)
+                    .frame(width: 200, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("This is me") {
                         if let speaker { store.setIsMe(speaker.id, true, in: meetingID) }
@@ -318,14 +341,21 @@ private struct SpeakerName: View {
 }
 
 private struct LiveBadge: View {
+    var isPaused = false
+
     var body: some View {
+        let color = isPaused ? Theme.textSecondary : Theme.recording
         HStack(spacing: 4) {
-            Circle().fill(Theme.recording).frame(width: 6, height: 6)
-            Text("LIVE").font(.system(size: 10, weight: .bold))
+            if isPaused {
+                Image(systemName: "pause.fill").font(.system(size: 7, weight: .bold))
+            } else {
+                Circle().fill(color).frame(width: 6, height: 6)
+            }
+            Text(isPaused ? "PAUSED" : "LIVE").font(.system(size: 10, weight: .bold))
         }
-        .foregroundStyle(Theme.recording)
+        .foregroundStyle(color)
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(Theme.recording.opacity(0.12), in: Capsule())
+        .background(color.opacity(0.12), in: Capsule())
     }
 }

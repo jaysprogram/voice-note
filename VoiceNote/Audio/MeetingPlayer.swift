@@ -17,7 +17,9 @@ final class MeetingPlayer {
     var isLoaded: Bool { player != nil && duration > 0 }
 
     func load(folder: URL) async {
-        guard folder != loadedFolder else { return }
+        // An earlier load of this folder may have been cancelled part-way (the view went away);
+        // only skip when it actually finished.
+        guard folder != loadedFolder || player == nil else { return }
         unload()
         loadedFolder = folder
 
@@ -35,7 +37,7 @@ final class MeetingPlayer {
             try? compositionTrack.insertTimeRange(CMTimeRange(start: .zero, duration: trackDuration), of: track, at: .zero)
             longest = max(longest, trackDuration)
         }
-        guard longest > .zero, loadedFolder == folder else { return }
+        guard longest > .zero, loadedFolder == folder, player == nil else { return }
 
         let item = AVPlayerItem(asset: composition)
         let player = AVPlayer(playerItem: item)

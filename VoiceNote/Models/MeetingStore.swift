@@ -72,6 +72,11 @@ final class MeetingStore {
             meetings[index].status = .failed("VoiceNote closed before this recording finished processing. The audio is saved.")
             library?.save(meetings[index])
         }
+        // Early versions saved a "Summary coming soon" placeholder; clear it so a real summary can be written.
+        for index in meetings.indices where meetings[index].summary.hasPrefix("## Summary coming soon") {
+            meetings[index].summary = ""
+            library?.save(meetings[index])
+        }
     }
 
     func binding<Value>(_ id: Meeting.ID, _ keyPath: WritableKeyPath<Meeting, Value>, default value: Value) -> Binding<Value> {
@@ -82,8 +87,8 @@ final class MeetingStore {
     }
 
     @discardableResult
-    func create(template: MeetingTemplate) -> Meeting.ID {
-        let title = "New \(template.title.lowercased())"
+    func create(template: MeetingTemplate, title: String? = nil) -> Meeting.ID {
+        let title = title.flatMap { $0.isEmpty ? nil : $0 } ?? "New \(template.title.lowercased())"
         let meeting = Meeting(title: title, template: template, status: .recording)
         meetings.insert(meeting, at: 0)
         selectedID = meeting.id
@@ -98,30 +103,42 @@ final class MeetingStore {
         if selectedID == id { selectedID = nil }
     }
 
+    /// Renames a speaker. Giving them the name of another speaker in the meeting merges the two:
+    /// the speaker model sometimes splits one voice in two, and this is how to put it back.
     func renameSpeaker(_ speakerID: UUID, to name: String, in meetingID: Meeting.ID) {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         update(meetingID) { meeting in
             guard let index = meeting.speakers.firstIndex(where: { $0.id == speakerID }) else { return }
-            meeting.speakers[index].name = trimmed
+            if let other = meeting.speakers.first(where: { $0.id != speakerID && $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                for line in meeting.utterances.indices where meeting.utterances[line].speakerID == speakerID {
+                    meeting.utterances[line].speakerID = other.id
+                }
+                meeting.speakers.remove(at: index)
+            } else {
+                meeting.speakers[index].name = trimmed
+            }
         }
     }
 
     /// Marks which speaker is the person recording; their lines move to the right like your own messages.
+    /// Name and side always agree: whoever stops being "Me" gets a numbered name instead.
     func setIsMe(_ speakerID: UUID, _ isMe: Bool, in meetingID: Meeting.ID) {
         update(meetingID) { meeting in
             for index in meeting.speakers.indices {
-                if meeting.speakers[index].id == speakerID {
-                    meeting.speakers[index].isMe = isMe
-                    // Someone shown on the left shouldn't be labelled "Me".
-                    if !isMe && meeting.speakers[index].name == "Me" {
-                        meeting.speakers[index].name = "Unknown speaker"
-                    }
-                } else if isMe {
-                    meeting.speakers[index].isMe = false
+                let isTarget = meeting.speakers[index].id == speakerID
+                guard isTarget || isMe else { continue }
+                meeting.speakers[index].isMe = isTarget && isMe
+                if !meeting.speakers[index].isMe && meeting.speakers[index].name == "Me" {
+                    meeting.speakers[index].name = Self.unusedSpeakerName(in: meeting)
                 }
             }
         }
+    }
+
+    private static func unusedSpeakerName(in meeting: Meeting) -> String {
+        let names = Set(meeting.speakers.map(\.name))
+        return (1...).lazy.map { "Speaker \($0)" }.first { !names.contains($0) }!
     }
 
     struct Section: Identifiable {

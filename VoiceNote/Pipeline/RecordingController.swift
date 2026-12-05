@@ -48,10 +48,10 @@ final class RecordingController {
 
     var isActive: Bool { state == .recording || state == .paused }
 
-    func start(template: MeetingTemplate) {
+    func start(template: MeetingTemplate, title: String? = nil) {
         guard state == .idle else { return }
         state = .starting
-        let id = store.create(template: template)
+        let id = store.create(template: template, title: title)
 
         Task { @MainActor in
             if !simulateAudio {

@@ -10,7 +10,9 @@ struct OnboardingView: View {
     @AppStorage("hasCompletedSetup") private var hasCompletedSetup = false
 
     @State private var micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-    @State private var askedForSystemAudio = false
+    // macOS has no way to ask whether system audio access was granted, only to prompt for it;
+    // once it has prompted, the step is done and a silent call is the sign it was refused.
+    @AppStorage("askedForSystemAudio") private var askedForSystemAudio = false
     @State private var downloadingAll = false
 
     var body: some View {
@@ -51,12 +53,12 @@ struct OnboardingView: View {
                     icon: "speaker.wave.2.fill",
                     title: "System audio",
                     detail: askedForSystemAudio
-                        ? "If calls come out silent, turn VoiceNote on under Screen & System Audio Recording."
+                        ? "Set. If calls come out silent, turn VoiceNote on in Privacy settings."
                         : "To hear the other people on Zoom, Meet or Teams calls.",
-                    done: false
+                    done: askedForSystemAudio
                 ) {
                     if askedForSystemAudio {
-                        Button("Open Settings") { openPrivacySettings("Privacy_AudioCapture") }
+                        Button("Privacy Settings") { openPrivacySettings("Privacy_AudioCapture") }
                     } else {
                         Button("Allow") { askForSystemAudio() }
                     }

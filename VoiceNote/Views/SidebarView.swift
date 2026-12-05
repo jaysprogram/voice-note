@@ -100,6 +100,7 @@ private struct SidebarMeetingRow: View {
     let isSelected: Bool
     let action: () -> Void
     @Environment(MeetingStore.self) private var store
+    @State private var confirmingDelete = false
 
     var body: some View {
         Button(action: action) {
@@ -124,9 +125,15 @@ private struct SidebarMeetingRow: View {
             .hoverBackground(isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .help(meeting.title)
         .contextMenu {
-            Button("Delete", role: .destructive) { store.delete(meeting.id) }
+            Button("Delete…", role: .destructive) { confirmingDelete = true }
                 .disabled(meeting.status == .recording)
+        }
+        .confirmationDialog("Delete “\(meeting.title)”?", isPresented: $confirmingDelete) {
+            Button("Move to Trash", role: .destructive) { store.delete(meeting.id) }
+        } message: {
+            Text("The recording, transcript and summary move to the Trash.")
         }
     }
 
@@ -174,6 +181,8 @@ private struct SidebarFooter: View {
                     .hoverBackground(cornerRadius: 6)
             }
             .buttonStyle(.plain)
+            .help("Settings")
+            .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

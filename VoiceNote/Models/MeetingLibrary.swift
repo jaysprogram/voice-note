@@ -48,7 +48,11 @@ struct MeetingLibrary {
         }
     }
 
+    /// Moves the meeting's folder (audio included) to the Trash, so a mistaken delete can be undone in Finder.
     func delete(_ id: Meeting.ID) {
-        try? FileManager.default.removeItem(at: folder(for: id))
+        let folder = folder(for: id)
+        if (try? FileManager.default.trashItem(at: folder, resultingItemURL: nil)) == nil {
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 }

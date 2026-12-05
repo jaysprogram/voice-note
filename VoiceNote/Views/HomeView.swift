@@ -5,6 +5,8 @@ struct HomeView: View {
     @Environment(MeetingStore.self) private var store
     @Environment(RecordingController.self) private var recorder
     @AppStorage("defaultTemplate") private var template: MeetingTemplate = .meeting
+    @State private var title = ""
+    @FocusState private var titleFocused: Bool
 
     var body: some View {
         ScrollView {
@@ -36,9 +38,14 @@ struct HomeView: View {
 
     private var startCard: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(recorder.isActive ? "A recording is already in progress." : "What are we capturing today?")
+            // Like a chat composer: type what this is (it becomes the title), then Record or Return.
+            TextField(recorder.isActive ? "A recording is already in progress." : "What are we capturing today?", text: $title)
+                .textFieldStyle(.plain)
                 .font(.system(size: 16))
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(Theme.textPrimary)
+                .focused($titleFocused)
+                .disabled(recorder.isActive)
+                .onSubmit(startRecording)
 
             HStack(spacing: 8) {
                 ForEach(MeetingTemplate.allCases) { option in
@@ -47,9 +54,7 @@ struct HomeView: View {
                     }
                 }
                 Spacer()
-                Button {
-                    recorder.start(template: template)
-                } label: {
+                Button(action: startRecording) {
                     HStack(spacing: 7) {
                         Image(systemName: "mic.fill")
                         Text("Record")
@@ -67,6 +72,13 @@ struct HomeView: View {
         }
         .padding(18)
         .composerCard(cornerRadius: 24)
+        .onAppear { titleFocused = true }
+    }
+
+    private func startRecording() {
+        guard !recorder.isActive else { return }
+        recorder.start(template: template, title: title.trimmingCharacters(in: .whitespaces))
+        title = ""
     }
 
     private var recentGrid: some View {

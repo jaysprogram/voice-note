@@ -13,7 +13,8 @@ enum Theme {
 
     static let textPrimary = Color(light: 0x0D0D0D, dark: 0xECECEC)
     static let textSecondary = Color(light: 0x5D5D5D, dark: 0xB4B4B4)
-    static let textTertiary = Color(light: 0x8F8F8F, dark: 0x7A7A7A)
+    // Meets 4.5:1 contrast on the background in both appearances (dates, timestamps, hints).
+    static let textTertiary = Color(light: 0x767676, dark: 0x949494)
 
     static let accent = Color(light: 0x10A37F, dark: 0x19C37D)
     static let recording = Color(light: 0xE5484D, dark: 0xFF6369)

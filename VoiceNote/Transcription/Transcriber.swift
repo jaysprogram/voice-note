@@ -137,6 +137,24 @@ final class Transcriber {
         return gaps.count
     }
 
+    /// Removes short lines where the speaker model heard nobody at all: Whisper's stock phrases
+    /// in silence ("Thank you.", "Bye."). Longer lines are kept, since the speaker model can miss
+    /// quiet speech. Returns how many were removed.
+    @discardableResult
+    static func dropUnheard(_ results: [TranscriptionResult], speech: [(Double, Double)], maxWords: Int = 3) -> Int {
+        var removed = 0
+        for result in results {
+            let before = result.segments.count
+            result.segments.removeAll { segment in
+                let words = cleanText(segment.text).split(separator: " ").count
+                let start = Double(segment.start) - 0.3, end = Double(segment.end) + 0.3
+                return words <= maxWords && !speech.contains { $0.0 < end && $0.1 > start }
+            }
+            removed += before - result.segments.count
+        }
+        return removed
+    }
+
     /// Stretches of `speech` at least `minLength` long that no transcribed segment covers.
     static func untranscribedSpeech(_ speech: [(Double, Double)], covered: [(Double, Double)], minLength: Double = 2) -> [(Double, Double)] {
         // Brief pauses inside one turn shouldn't split a gap into pieces too short to transcribe.

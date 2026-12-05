@@ -47,6 +47,9 @@ struct MarkdownView: View {
                         .foregroundStyle(done ? Theme.accent : Theme.textSecondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(block.text.replacingOccurrences(of: "**", with: ""))
+                .accessibilityValue(done ? "Done" : "Not done")
+                .accessibilityHint("Toggles the task")
                 body(block.text)
                     .strikethrough(done, color: Theme.textTertiary)
                     .opacity(done ? 0.55 : 1)

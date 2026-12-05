@@ -107,9 +107,11 @@ final class MeetingPipeline {
                 detail[id] = "Checking for missed speech…"
                 if let micDiarization {
                     try await transcriber.fillGaps(in: &micResults, url: micURL, speech: micDiarization.speechSpans)
+                    Transcriber.dropUnheard(micResults, speech: micDiarization.speechSpans)
                 }
                 if let systemDiarization {
                     try await transcriber.fillGaps(in: &systemResults, url: systemURL, speech: systemDiarization.speechSpans)
+                    Transcriber.dropUnheard(systemResults, speech: systemDiarization.speechSpans)
                 }
             } catch {
                 // Speaker labels are a bonus; keep the transcript even if they fail.
