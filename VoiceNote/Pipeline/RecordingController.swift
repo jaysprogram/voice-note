@@ -68,9 +68,7 @@ final class RecordingController {
                 }
                 liveMic = []
                 liveSystem = []
-                live.start(hints: { [weak self] in self?.store.meeting(id)?.transcriptionHints }) { [weak self] line in
-                    self?.addLiveLine(line, to: id)
-                }
+                live.start { [weak self] line in self?.addLiveLine(line, to: id) }
                 self.live = live
             }
             systemAudioWarning = audio.systemAudioError.map {
@@ -136,10 +134,13 @@ final class RecordingController {
         store.update(id) { meeting in
             let me = meeting.speakers.first(where: \.isMe) ?? .me()
             let merged = TranscriptMerger.merge(mic: liveMic, system: liveSystem, me: me)
+            // Names typed into the notes while recording are fixed from then on.
+            let corrector = meeting.nameCorrector
             // Voices aren't told apart until the final pass, so everyone on the call is "Others".
             meeting.utterances = merged.utterances.map { utterance in
                 var utterance = utterance
                 utterance.isLive = true
+                utterance.text = corrector.correct(utterance.text)
                 if utterance.speakerID != me.id { utterance.speakerID = othersID }
                 return utterance
             }

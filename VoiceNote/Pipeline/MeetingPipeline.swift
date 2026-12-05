@@ -86,7 +86,6 @@ final class MeetingPipeline {
 
         do {
             try await transcriber.load(.selected, progress: report)
-            transcriber.useHints(store.meeting(id)?.transcriptionHints)
 
             detail[id] = "Transcribing your mic…"
             var micResults = hasMic ? try await transcriber.transcribeResults(micURL) : []
@@ -124,8 +123,13 @@ final class MeetingPipeline {
                     template: meeting.template,
                     me: me
                 )
+                let corrector = meeting.nameCorrector
                 meeting.speakers = merged.speakers.isEmpty ? [me] : merged.speakers
-                meeting.utterances = merged.utterances
+                meeting.utterances = merged.utterances.map { utterance in
+                    var utterance = utterance
+                    utterance.text = corrector.correct(utterance.text)
+                    return utterance
+                }
             }
         } catch {
             store.update(id) { $0.status = .failed("Transcription failed: \(error.localizedDescription)") }

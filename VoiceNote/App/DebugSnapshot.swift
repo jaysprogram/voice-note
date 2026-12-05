@@ -88,6 +88,12 @@ enum DebugTranscribe {
                     let url = folder.appendingPathComponent(name)
                     guard FileManager.default.fileExists(atPath: url.path) else { continue }
                     var trackResults = try await transcriber.transcribeResults(url)
+                    if ProcessInfo.processInfo.environment["VOICENOTE_DEBUG_SEGMENTS"] != nil {
+                        for segment in trackResults.flatMap(\.segments) {
+                            let words = (segment.words ?? []).prefix(3).map { String(format: "%@@%.2f", $0.word, $0.start) }.joined(separator: " ")
+                            print(String(format: "  whisper [%6.2f–%6.2f] %@ | %@", segment.start, segment.end, words, segment.text))
+                        }
+                    }
                     var diarization: DiarizationResult!
                     let time = try await clock.measure { diarization = try await identifier.diarize(url) }
                     diarizations[name] = diarization
@@ -283,13 +289,7 @@ enum DebugLive {
             var start = clock.now
             var lags: [Double] = []
             var micLines: [TranscriptSegment] = [], systemLines: [TranscriptSegment] = []
-            // The meeting's title and notes, as in a real recording.
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let meeting = (try? Data(contentsOf: folder.appendingPathComponent("meeting.json"))).flatMap { try? decoder.decode(Meeting.self, from: $0) }
-            let hints = meeting?.transcriptionHints
-            if let hints { print("Hints: \(hints)") }
-            live.start(hints: { hints }) { line in
+            live.start { line in
                 if line.track == .mic { micLines.append(line.segment) } else { systemLines.append(line.segment) }
                 guard !fast else { return }
                 let now = (clock.now - start).components
@@ -329,6 +329,41 @@ enum DebugLive {
             }
             exit(0)
         }
+    }
+}
+#endif
+
+#if DEBUG
+/// Debug-only: `VoiceNote --correct-names <result.json> <meeting.json> <out.json>` applies the
+/// name corrections from `meeting.json`'s title, notes and speakers to a saved transcript.
+enum DebugCorrectNames {
+    static func startIfRequested() {
+        let args = CommandLine.arguments
+        guard let flag = args.firstIndex(of: "--correct-names"), args.indices.contains(flag + 3) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        do {
+            var result = try decoder.decode(Meeting.self, from: Data(contentsOf: URL(fileURLWithPath: args[flag + 1])))
+            let source = try decoder.decode(Meeting.self, from: Data(contentsOf: URL(fileURLWithPath: args[flag + 2])))
+            let corrector = source.nameCorrector
+            print("Terms: \(corrector.terms.joined(separator: ", "))")
+            var changes: [String: Int] = [:]
+            for index in result.utterances.indices {
+                let before = result.utterances[index].text
+                let after = corrector.correct(before)
+                for (old, new) in zip(before.split(separator: " "), after.split(separator: " ")) where old != new {
+                    changes["\(old) → \(new)", default: 0] += 1
+                }
+                result.utterances[index].text = after
+            }
+            for (change, count) in changes.sorted(by: { $0.value > $1.value }) { print("  \(count)× \(change)") }
+            try encoder.encode(result).write(to: URL(fileURLWithPath: args[flag + 3]))
+        } catch {
+            print("FAILED: \(error)")
+        }
+        exit(0)
     }
 }
 #endif

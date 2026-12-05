@@ -22,6 +22,7 @@ struct VoiceNoteApp: App {
         DebugSummarize.startIfRequested()
         DebugProcess.startIfRequested()
         DebugLive.startIfRequested()
+        DebugCorrectNames.startIfRequested()
         #endif
     }
 
