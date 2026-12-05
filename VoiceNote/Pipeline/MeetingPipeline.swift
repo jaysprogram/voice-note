@@ -190,11 +190,18 @@ final class MeetingPipeline {
         onText: @escaping @MainActor (String) -> Void
     ) async throws -> String {
         let transcript = Prompts.transcript(meeting)
+        var singlePassTokens = model.singlePassTokens
+        #if DEBUG
+        if let override = ProcessInfo.processInfo.environment["VOICENOTE_SINGLE_PASS_TOKENS"].flatMap(Int.init) {
+            singlePassTokens = override
+        }
+        #endif
         let request: String
-        if SummaryText.estimatedTokens(transcript) <= model.singlePassTokens {
+        if SummaryText.estimatedTokens(transcript) <= singlePassTokens {
             request = Prompts.summaryRequest(transcript: transcript, notes: meeting.notes)
         } else {
-            let parts = SummaryText.chunks(transcript, maxTokens: 6_000)
+            // Fewer, larger parts lose less detail when combined.
+            let parts = SummaryText.chunks(transcript, maxTokens: singlePassTokens / 2)
             var partNotes: [String] = []
             for (index, part) in parts.enumerated() {
                 report("Reading part \(index + 1) of \(parts.count)…")

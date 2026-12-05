@@ -67,6 +67,19 @@ final class LiveTranscriber {
         chunkers.withLock { $0[track].isSpeaking }
     }
 
+    #if DEBUG
+    /// Transcribes everything still pending, including the chunk in progress, then frees the model.
+    func finishAll() async {
+        let last = chunkers.withLock { chunkers -> [(Track, LiveChunker.Chunk)] in
+            [Track.mic, .system].compactMap { track in chunkers[track].finish().map { (track, $0) } }
+        }
+        for item in last { continuation.yield(item) }
+        continuation.finish()
+        await worker?.value
+        await transcriber.unload()
+    }
+    #endif
+
     /// Stops transcribing and frees the model. Chunks still waiting are dropped:
     /// the final pass is about to transcribe everything properly.
     func stop() async {

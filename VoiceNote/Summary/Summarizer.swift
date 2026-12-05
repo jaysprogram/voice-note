@@ -12,6 +12,8 @@ final class Summarizer {
     /// Measured on an M-series MacBook with 16 GB (sample meeting; ~14k-token transcript):
     /// Gemma 4 E4B got every fact, 17 s and 4.9 GB peak on the long one in a single pass;
     /// Qwen3-4B missed one item, 55 s (in parts) and 3.5 GB peak.
+    /// On a 95-minute Supreme Court argument (~25k tokens), Gemma in one pass took 40 s at a
+    /// 6.1 GB peak and got the legal details right; summarizing in parts took 109 s and garbled them.
     enum Model: String, CaseIterable, Identifiable {
         case gemma4_e4b = "mlx-community/gemma-4-e4b-it-4bit"
         case qwen3_4b = "mlx-community/Qwen3-4B-4bit"
@@ -34,11 +36,12 @@ final class Summarizer {
         }
 
         /// Largest transcript (in estimated tokens) summarized in a single pass; longer ones
-        /// are summarized in parts. Kept well under each model's context to bound memory.
+        /// are summarized in parts. A single pass gives clearly better summaries, so this is as
+        /// high as memory allows: ~32k tokens is about two hours of talk for Gemma.
         var singlePassTokens: Int {
             switch self {
             case .qwen3_4b, .qwen3_8b: 14_000
-            case .gemma4_e4b: 24_000
+            case .gemma4_e4b: 32_000
             }
         }
 

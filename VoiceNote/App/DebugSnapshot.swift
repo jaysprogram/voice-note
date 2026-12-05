@@ -245,6 +245,13 @@ enum DebugProcess {
                 print("[\(utterance.start.clockString)] \(meeting.speaker(utterance.speakerID)?.name ?? "?"): \(utterance.text)")
             }
             print("\n\(meeting.summary)")
+            // Keep the result next to the source for scoring.
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            let resultURL = source.deletingLastPathComponent().appendingPathComponent("result.json")
+            try? encoder.encode(meeting).write(to: resultURL)
+            print("Saved \(resultURL.path)")
             try? FileManager.default.removeItem(at: library.root)
             exit(0)
         }
@@ -257,8 +264,10 @@ private extension Int64 {
 #endif
 
 #if DEBUG
-/// Debug-only: `VoiceNote --live <meeting folder>` plays a recording's tracks into the live
+/// Debug-only: `VoiceNote --live <meeting folder> [--fast]` plays a recording's tracks into the live
 /// transcriber at real-time speed and prints each line with how long after the speech it appeared.
+/// With `--fast` audio is fed as quickly as possible (chunks are identical; lag isn't meaningful)
+/// and the merged live transcript is saved as `live-result.json` next to the folder for scoring.
 enum DebugLive {
     static func startIfRequested() {
         let args = CommandLine.arguments
@@ -269,11 +278,15 @@ enum DebugLive {
             let tracks: [(AudioRecorder.Track, [Float])] = [(.mic, AudioRecorder.micFile), (.system, AudioRecorder.systemFile)].compactMap { track, name in
                 (try? AudioProcessor.loadAudioAsFloatArray(fromPath: folder.appendingPathComponent(name).path)).map { (track, $0) }
             }
+            let fast = args.contains("--fast")
             let live = LiveTranscriber()
             let clock = ContinuousClock()
             var start = clock.now
             var lags: [Double] = []
+            var micLines: [TranscriptSegment] = [], systemLines: [TranscriptSegment] = []
             live.start { line in
+                if line.track == .mic { micLines.append(line.segment) } else { systemLines.append(line.segment) }
+                guard !fast else { return }
                 let now = (clock.now - start).components
                 let elapsed = Double(now.seconds) + Double(now.attoseconds) / 1e18
                 let lag = elapsed - line.segment.end
@@ -290,7 +303,18 @@ enum DebugLive {
                 for (track, samples) in tracks where offset < samples.count {
                     live.append(Array(samples[offset..<min(offset + block, samples.count)]), track: track)
                 }
-                try? await Task.sleep(until: start + .milliseconds(offset / 16), clock: clock)
+                if !fast { try? await Task.sleep(until: start + .milliseconds(offset / 16), clock: clock) }
+            }
+            if fast {
+                await live.finishAll()
+                let merged = TranscriptMerger.merge(mic: micLines, system: systemLines, me: .me())
+                let meeting = Meeting(title: "live", speakers: merged.speakers, utterances: merged.utterances)
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                let url = folder.deletingLastPathComponent().appendingPathComponent("live-result.json")
+                try? encoder.encode(meeting).write(to: url)
+                print("Live transcript: \(merged.utterances.count) lines in \(clock.now - start). Saved \(url.path)")
+                exit(0)
             }
             try? await Task.sleep(for: .seconds(4))
             await live.stop()
