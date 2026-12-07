@@ -101,7 +101,9 @@ final class RecordingOverlayController {
             onDrag: { [weak self] phase in self?.drag(phase) },
             onSizeChange: { [weak self] size in self?.resize(to: size) }
         )
-        let host = FirstMouseHostingView(rootView: pill)
+        // Pinned right: while the panel is still wide during a collapse, the pill shrinks toward
+        // the screen edge, so shrinking the panel afterwards moves nothing.
+        let host = FirstMouseHostingView(rootView: pill.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing))
         let container = HoverTrackingView { [weak self] hovering in
             guard let self, self.dragStart == nil else { return }
             withAnimation(.spring(duration: 0.3)) { self.state.isExpanded = hovering }
@@ -175,10 +177,11 @@ struct RecordingPill: View {
     var onOpen: () -> Void = {}
     var onDrag: (DragPhase) -> Void = { _ in }
     var onSizeChange: (CGSize) -> Void = { _ in }
+    @State private var controlsWidth: CGFloat = 120
 
     var body: some View {
         let isPaused = recorder.state == .paused
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
             Button(action: onOpen) {
                 HStack(spacing: 9) {
                     mark(isPaused: isPaused)
@@ -193,23 +196,29 @@ struct RecordingPill: View {
             .accessibilityLabel("VoiceNote is \(isPaused ? "paused" : "recording"), \(recorder.elapsed.clockString)")
             .accessibilityHint("Opens the meeting")
 
-            if state.isExpanded {
+            // The controls are always laid out; expanding animates their width open from zero,
+            // so the capsule itself slides open and shut instead of leaving an empty gap.
+            HStack(spacing: 8) {
                 MiniMeter(levels: zip(recorder.micLevels.suffix(6), recorder.systemLevels.suffix(6)).map { max($0, $1) })
                     .opacity(isPaused ? 0.35 : 1)
-                    .transition(.opacity)
                 Rectangle()
                     .fill(Theme.border)
                     .frame(width: 1, height: 18)
-                    .transition(.opacity)
                 PillButton(systemName: isPaused ? "play.fill" : "pause.fill", help: isPaused ? "Resume" : "Pause", tint: Theme.textSecondary) {
                     recorder.togglePause()
                 }
-                .transition(.opacity)
                 PillButton(systemName: "stop.fill", help: "Stop & Summarize", tint: Theme.recording) {
                     recorder.stop()
                 }
-                .transition(.opacity)
             }
+            .padding(.leading, 10)
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { controlsWidth = $0 }
+            .frame(width: state.isExpanded ? controlsWidth : 0, alignment: .leading)
+            .clipped()
+            .opacity(state.isExpanded ? 1 : 0)
+            .allowsHitTesting(state.isExpanded)
+            .accessibilityHidden(!state.isExpanded)
         }
         .padding(.leading, 6)
         .padding(.trailing, state.isExpanded ? 8 : 14)

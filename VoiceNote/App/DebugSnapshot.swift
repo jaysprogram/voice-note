@@ -456,6 +456,28 @@ enum DebugOverlayCheck {
             NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
             try? await Task.sleep(for: .seconds(1.5))
             report("Finder in front")
+            // Hover in and out, recording the panel's frame and look along the way.
+            if let pill = pill(), let view = pill.contentView {
+                let dir = URL(fileURLWithPath: CommandLine.arguments.last!, isDirectory: true)
+                func hover(_ entering: Bool) {
+                    let event = NSEvent.enterExitEvent(with: entering ? .mouseEntered : .mouseExited, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: pill.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+                    entering ? view.mouseEntered(with: event) : view.mouseExited(with: event)
+                }
+                func shot(_ name: String) {
+                    print("  \(name): frame=\(pill.frame) rightGap=\((pill.screen?.visibleFrame.maxX ?? 0) - pill.frame.maxX)")
+                    if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                        view.cacheDisplay(in: view.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
+                    }
+                }
+                shot("0-collapsed")
+                hover(true)
+                try? await Task.sleep(for: .milliseconds(60)); shot("1-expanding")
+                try? await Task.sleep(for: .milliseconds(500)); shot("2-expanded")
+                hover(false)
+                try? await Task.sleep(for: .milliseconds(120)); shot("3-collapsing")
+                try? await Task.sleep(for: .milliseconds(600)); shot("4-collapsed")
+            }
             NSApp.activate()
             try? await Task.sleep(for: .seconds(1.5))
             print("VoiceNote in front (isActive=\(NSApp.isActive)): pill visible=\(pill()?.isVisible ?? false) alpha=\(pill()?.alphaValue ?? -1)")
