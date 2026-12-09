@@ -72,20 +72,60 @@ enum DebugSnapshot {
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 NSApp.appearance = NSAppearance(named: appearance)
                 for expanded in [false, true] {
+                    // A slice of the screen's right edge: the band with the pill in its bulge.
                     let state = OverlayState()
                     state.isExpanded = expanded
-                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 70), styleMask: [.titled], backing: .buffered, defer: false)
+                    state.isShowing = true
+                    state.pillSize = CGSize(width: expanded ? 200 : 87, height: 40)
+                    state.pillCenterFromTop = 320
+                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                     window.isReleasedWhenClosed = false
-                    window.contentView = NSHostingView(rootView: RecordingPill(recorder: recorder, state: state)
-                        .padding(16)
-                        .frame(width: 300, height: 70, alignment: .trailing)
-                        .background(Theme.background))
+                    window.contentView = NSHostingView(rootView: ZStack(alignment: .trailing) {
+                        Theme.background
+                        EdgeBand(recorder: recorder, state: state).frame(width: EdgeBand.width)
+                        RecordingPill(recorder: recorder, state: state).padding(.trailing, 10)
+                    }
+                    .frame(width: 360, height: 640))
                     window.orderFront(nil)
                     await wait(1.2)
                     let name = "overlay-\(expanded ? "expanded" : "collapsed")-\(appearance == .aqua ? "light" : "dark")"
                     capture(window.contentView, to: dir.appendingPathComponent("\(name).png"))
                     window.close()
                 }
+            }
+            NSApp.appearance = NSAppearance(named: .aqua)
+
+            // Edge-band designs side by side (ours and three alternatives), for choosing one.
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                let state = OverlayState()
+                state.isShowing = true
+                state.pillSize = CGSize(width: 87, height: 40)
+                state.pillCenterFromTop = 300
+                func slice(_ label: String, _ band: some View) -> some View {
+                    ZStack(alignment: .trailing) {
+                        Theme.background
+                        band.frame(width: EdgeBand.width)
+                        RecordingPill(recorder: recorder, state: state).padding(.trailing, 10)
+                    }
+                    .frame(width: 300, height: 600)
+                    .overlay(alignment: .topLeading) {
+                        Text(label).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textPrimary).padding(14)
+                    }
+                    .border(Theme.border)
+                }
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = NSHostingView(rootView: HStack(spacing: 0) {
+                    slice("1 · Rim line", EdgeBand(recorder: recorder, state: state))
+                    slice("A · Scanner rail", EdgeBandVariantA(recorder: recorder, state: state))
+                    slice("B · Meter ticks", EdgeBandVariantB(recorder: recorder, state: state))
+                    slice("C · Striped tab", EdgeBandVariantC(recorder: recorder, state: state))
+                })
+                window.orderFront(nil)
+                await wait(1.5)
+                capture(window.contentView, to: dir.appendingPathComponent("gallery-\(appearance == .aqua ? "light" : "dark").png"))
+                window.close()
             }
             NSApp.appearance = NSAppearance(named: .aqua)
 

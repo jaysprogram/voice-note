@@ -16,6 +16,7 @@ private struct GeneralSettings: View {
     @AppStorage("defaultTemplate") private var template: MeetingTemplate = .meeting
     @AppStorage("language") private var language = Transcriber.defaultLanguage
     @AppStorage(RecordingOverlayController.enabledKey) private var showOverlay = true
+    @AppStorage(EdgeStylePicker.key) private var edgeStyle = "rim"
 
     var body: some View {
         Form {
@@ -24,6 +25,10 @@ private struct GeneralSettings: View {
                     ForEach(MeetingTemplate.allCases) { Text($0.title).tag($0) }
                 }
                 Toggle("Show a recording indicator on the screen edge", isOn: $showOverlay)
+                Picker("Edge style", selection: $edgeStyle) {
+                    ForEach(EdgeStylePicker.styles, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                .disabled(!showOverlay)
                 Picker("Spoken language", selection: $language) {
                     Text("Detect automatically").tag("auto")
                     Divider()

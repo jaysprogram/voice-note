@@ -2,9 +2,11 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// A small pill docked to the right edge of the screen while recording, floating above every
-/// app (full-screen ones too), so it's always clear VoiceNote is listening. Hovering slides out
-/// a level meter, Pause and Stop; clicking the icon opens the meeting. It hides while VoiceNote
+/// While recording, a green band glows along the right edge of the screen with a pill bulging out
+/// of it, floating above every app (full-screen ones too), so it's always clear VoiceNote is
+/// listening. The band ripples, carries a light flowing down it and swells with the voices it
+/// hears; clicks pass straight through it. The pill is the interactive part: hovering slides out a
+/// level meter, Pause and Stop, and clicking the icon opens the meeting. Both hide while VoiceNote
 /// itself is in front, where the bottom bar shows the same thing.
 @MainActor
 final class RecordingOverlayController {
@@ -17,6 +19,7 @@ final class RecordingOverlayController {
     private let store: MeetingStore
     private let state = OverlayState()
     private var panel: NSPanel?
+    private var band: NSPanel?
     private var contentSize = CGSize(width: 120, height: 40)
     private var dragStart: (mouseY: CGFloat, panelY: CGFloat)?
     private var observers: [NSObjectProtocol] = []
@@ -56,17 +59,31 @@ final class RecordingOverlayController {
         let shouldShow = recorder.isActive && !NSApp.isActive && isEnabled
         if shouldShow {
             let panel = self.panel ?? makePanel()
-            guard !panel.isVisible else { return }
+            guard !panel.isVisible, let band else { return }
             state.isExpanded = false
+            state.isShowing = true
             place(on: NSScreen.main)
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel.animator().alphaValue = 1 }
-        } else if let panel, panel.isVisible {
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.15; panel.animator().alphaValue = 0 } completionHandler: {
+            for window in [band, panel] {
+                window.alphaValue = 0
+                window.orderFrontRegardless()
+            }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.35
+                band.animator().alphaValue = 1
+                panel.animator().alphaValue = 1
+            }
+        } else if let panel, let band, panel.isVisible {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.2
+                band.animator().alphaValue = 0
+                panel.animator().alphaValue = 0
+            } completionHandler: {
                 MainActor.assumeIsolated {
                     // A recording may have restarted while fading out.
-                    if panel.alphaValue == 0 { panel.orderOut(nil) }
+                    guard panel.alphaValue == 0 else { return }
+                    panel.orderOut(nil)
+                    band.orderOut(nil)
+                    self.state.isShowing = false
                 }
             }
         }
@@ -113,7 +130,24 @@ final class RecordingOverlayController {
         host.autoresizingMask = [.width, .height]
         panel.contentView = container
         self.panel = panel
+        band = makeBand()
         return panel
+    }
+
+    /// The glowing edge behind the pill. It never takes clicks.
+    private func makeBand() -> NSPanel {
+        let band = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        band.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1)
+        band.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        band.ignoresMouseEvents = true
+        band.hidesOnDeactivate = false
+        band.canHide = false
+        band.isOpaque = false
+        band.backgroundColor = .clear
+        band.hasShadow = false
+        band.isReleasedWhenClosed = false
+        band.contentView = NSHostingView(rootView: EdgeStylePicker(recorder: recorder, state: state))
+        return band
     }
 
     // MARK: Placement
@@ -123,6 +157,8 @@ final class RecordingOverlayController {
     private func resize(to size: CGSize) {
         let growing = size.width > contentSize.width
         contentSize = size
+        // The band's bulge follows the pill's size right away, so they open and close together.
+        state.pillSize = size
         if growing {
             place()
         } else {
@@ -140,6 +176,9 @@ final class RecordingOverlayController {
         let frame = NSRect(x: area.maxX - contentSize.width - Self.edgeMargin, y: y, width: contentSize.width, height: contentSize.height)
         panel.setFrame(frame, display: true)
         panel.invalidateShadow()
+        band?.setFrame(NSRect(x: area.maxX - EdgeBand.width, y: area.minY, width: EdgeBand.width, height: area.height), display: true)
+        state.pillSize = contentSize
+        state.pillCenterFromTop = area.maxY - frame.midY
     }
 
     /// Dragging moves the pill up and down the edge; the height is remembered.
@@ -152,6 +191,7 @@ final class RecordingOverlayController {
             guard let dragStart else { return }
             let y = min(max(dragStart.panelY + mouseY - dragStart.mouseY, area.minY), area.maxY - panel.frame.height)
             panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: y))
+            state.pillCenterFromTop = area.maxY - panel.frame.midY
         case .ended:
             dragStart = nil
             let travel = area.height - panel.frame.height
@@ -165,6 +205,143 @@ final class RecordingOverlayController {
 @Observable
 final class OverlayState {
     var isExpanded = false
+    /// Whether the overlay is on screen (the band only animates while it is).
+    var isShowing = false
+    /// Where the pill is, for the band's bulge: its size, and its center measured from the top
+    /// of the band (the screen's usable area).
+    var pillSize = CGSize(width: 90, height: 40)
+    var pillCenterFromTop: CGFloat = 300
+}
+
+/// Shows the edge design chosen in Settings (while trying out designs).
+struct EdgeStylePicker: View {
+    static let key = "overlayEdgeStyle"
+    static let styles = [("rim", "1 · Rim line"), ("a", "A · Scanner rail"), ("b", "B · Meter ticks"), ("c", "C · Striped tab")]
+
+    let recorder: RecordingController
+    let state: OverlayState
+    @AppStorage(Self.key) private var style = "rim"
+
+    var body: some View {
+        switch style {
+        case "a": EdgeBandVariantA(recorder: recorder, state: state)
+        case "b": EdgeBandVariantB(recorder: recorder, state: state)
+        case "c": EdgeBandVariantC(recorder: recorder, state: state)
+        default: EdgeBand(recorder: recorder, state: state)
+        }
+    }
+}
+
+/// The glowing green edge: a thin band along the screen's right edge that bulges around the pill.
+/// Its edge ripples and a highlight flows down it while recording; the ripples swell with the
+/// loudest voice. Paused, it settles into a still grey line.
+struct EdgeBand: View {
+    /// Wide enough for the bulge around an expanded pill, plus its glow.
+    static let width: CGFloat = 280
+
+    let recorder: RecordingController
+    let state: OverlayState
+    @State private var motion = BandMotion()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !state.isShowing)) { timeline in
+            Canvas { context, size in
+                let time = timeline.date.timeIntervalSinceReferenceDate
+                let isPaused = recorder.state == .paused
+                let level = CGFloat(max(recorder.micLevels.last ?? 0, recorder.systemLevels.last ?? 0))
+                motion.step(
+                    width: state.pillSize.width + 15, // the pill, its gap to the edge, and a rim
+                    height: state.pillSize.height,
+                    center: state.pillCenterFromTop,
+                    level: isPaused ? 0 : level,
+                    at: time
+                )
+                let path = motion.shape(in: size, time: time, isPaused: isPaused)
+                // Hard-edged and quiet: a solid shape, no glow. The line thickens a little with voices.
+                context.fill(path, with: .color(isPaused ? Theme.textTertiary : Theme.accent))
+
+                // A faint light running down the line, like a progress shimmer.
+                guard !isPaused else { return }
+                let travel = size.height + 500
+                let y = (time * 140).truncatingRemainder(dividingBy: travel) - 250
+                context.clip(to: path)
+                context.fill(Path(CGRect(x: 0, y: y - 120, width: size.width, height: 240)), with: .linearGradient(
+                    Gradient(colors: [.white.opacity(0), .white.opacity(0.35), .white.opacity(0)]),
+                    startPoint: CGPoint(x: 0, y: y - 120),
+                    endPoint: CGPoint(x: 0, y: y + 120)
+                ))
+            }
+            // Render on the GPU: this redraws 20 times a second for the length of a meeting.
+            .drawingGroup()
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The band's moving parts, eased from frame to frame so it follows the pill and the voices
+/// smoothly instead of jumping.
+final class BandMotion {
+    private var width: CGFloat?
+    private var height: CGFloat = 40
+    private var center: CGFloat = 300
+    private var lastTime: TimeInterval?
+    /// 0…1: how loud it is right now, rising fast and falling slowly.
+    private(set) var energy: CGFloat = 0
+
+    func step(width target: CGFloat, height: CGFloat, center: CGFloat, level: CGFloat, at time: TimeInterval) {
+        let elapsed = min(time - (lastTime ?? time), 0.1)
+        lastTime = time
+        guard let width else {
+            (self.width, self.height, self.center) = (target, height, center)
+            return
+        }
+        let follow = 1 - exp(-elapsed * 14)
+        self.width = width + (target - width) * follow
+        self.height += (height - self.height) * follow
+        self.center += (center - self.center) * follow
+        energy += (level - energy) * (1 - exp(-elapsed * (level > energy ? 10 : 2.5)))
+    }
+
+    /// The outline: a thin line along the right edge (tapering off at the top and bottom, and
+    /// breathing very slightly) with a tab around the pill: the pill's own rounded shape plus a
+    /// rim, joined to the line by small rounded corners, as if the pill flowed out of the edge.
+    func shape(in size: CGSize, time: TimeInterval, isPaused: Bool) -> Path {
+        let right = size.width
+        let tabWidth = width ?? 100
+        let radius = height / 2 + 5 // pill radius plus the rim
+        let fillet: CGFloat = 14
+        func line(at y: CGFloat) -> CGFloat {
+            let taper = min(1, max(0, min(y, size.height - y) / 160))
+            let breath = isPaused ? 0 : sin(y / 90 + time * 1.3) * 0.6
+            return (3.5 + energy * 2.5 + breath) * taper
+        }
+        let top = center - radius, bottom = center + radius
+        let arcCenter = right - tabWidth + radius
+
+        var path = Path()
+        path.move(to: CGPoint(x: right, y: 0))
+        for y in stride(from: CGFloat(0), to: top - fillet, by: 3) {
+            path.addLine(to: CGPoint(x: right - line(at: y), y: y))
+        }
+        // Into the tab: a rounded inside corner, along the rim, around the pill's end, and back.
+        let above = line(at: top - fillet)
+        path.addLine(to: CGPoint(x: right - above, y: top - fillet))
+        path.addQuadCurve(to: CGPoint(x: right - above - fillet, y: top), control: CGPoint(x: right - above, y: top))
+        path.addLine(to: CGPoint(x: arcCenter, y: top))
+        for step in 0...24 {
+            let angle = -Double.pi / 2 + Double.pi * Double(step) / 24
+            path.addLine(to: CGPoint(x: arcCenter - radius * cos(angle), y: center + radius * sin(angle)))
+        }
+        let below = line(at: bottom + fillet)
+        path.addLine(to: CGPoint(x: right - below - fillet, y: bottom))
+        path.addQuadCurve(to: CGPoint(x: right - below, y: bottom + fillet), control: CGPoint(x: right - below, y: bottom))
+        for y in stride(from: bottom + fillet, through: size.height, by: 3) {
+            path.addLine(to: CGPoint(x: right - line(at: y), y: y))
+        }
+        path.addLine(to: CGPoint(x: right, y: size.height))
+        path.closeSubpath()
+        return path
+    }
 }
 
 /// The pill itself: VoiceNote's mark with a recording dot and the time; when expanded, a level
